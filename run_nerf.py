@@ -371,7 +371,7 @@ def render_rays(ray_batch,
     bounds = torch.reshape(ray_batch[..., 6:8], [-1, 1, 2])
     near, far = bounds[..., 0], bounds[..., 1]  # [-1,1]
 
-    t_vals = torch.linspace(0., 1., steps=n_samples)
+    t_vals = torch.linspace(0., 1., steps=n_samples, device=ray_batch.device)
     if not lin_disp:
         z_vals = near * (1. - t_vals) + far * t_vals
     else:
@@ -385,7 +385,7 @@ def render_rays(ray_batch,
         upper = torch.cat([mids, z_vals[..., -1:]], -1)
         lower = torch.cat([z_vals[..., :1], mids], -1)
         # stratified samples in those intervals
-        t_rand = torch.rand(z_vals.shape)
+        t_rand = torch.rand_like(z_vals)
 
         # Pytest, overwrite u with NumPy's fixed random numbers
         if pytest:
@@ -727,7 +727,7 @@ def train():
     n_rand = args.n_rand
     use_batching = not args.no_batching
     i_batch = 0
-    rays_rgb = torch.empty(0, 3, 3)
+    rays_rgb = torch.empty(0, 3, 3, device=device)
     # 控制一批光线从哪里来，True 表示从所有训练图像中随机采样，False 表示从一张训练图像中随机采样
     if use_batching:
         # For random ray batching
@@ -768,7 +768,7 @@ def train():
             i_batch += n_rand
             if i_batch >= rays_rgb.shape[0]:
                 print("Shuffle data after an epoch!")
-                rand_idx = torch.randperm(rays_rgb.shape[0])
+                rand_idx = torch.randperm(rays_rgb.shape[0], device=device)
                 rays_rgb = rays_rgb[rand_idx]
                 i_batch = 0
 
@@ -787,8 +787,8 @@ def train():
                 dW = int(W // 2 * args.pre_crop_frac)
                 coords = torch.stack(
                     torch.meshgrid(
-                        torch.linspace(H // 2 - dH, H // 2 + dH - 1, 2 * dH),
-                        torch.linspace(W // 2 - dW, W // 2 + dW - 1, 2 * dW),
+                        torch.linspace(H // 2 - dH, H // 2 + dH - 1, 2 * dH, device=device),
+                        torch.linspace(W // 2 - dW, W // 2 + dW - 1, 2 * dW, device=device),
                         indexing='ij'
                     ), -1)
                 if i == start:
@@ -796,8 +796,8 @@ def train():
                           f"is enabled until iter {args.pre_crop_iters}")
             else:
                 coords = torch.stack(
-                    torch.meshgrid(torch.linspace(0, H - 1, H),
-                                   torch.linspace(0, W - 1, W),
+                    torch.meshgrid(torch.linspace(0, H - 1, H, device=device),
+                                   torch.linspace(0, W - 1, W, device=device),
                                    indexing='ij'), -1)  # (H, W, 2)
 
             coords = torch.reshape(coords, [-1, 2])  # (H * W, 2)
@@ -878,8 +878,4 @@ def train():
 
 
 if __name__ == '__main__':
-
-    torch.set_default_dtype(torch.float32)
-    torch.set_default_device(device)
-
     train()
