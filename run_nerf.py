@@ -25,7 +25,6 @@ if hasattr(torch, 'accelerator'):
         device = torch.device('cpu')
 else:
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-DEBUG = False
 
 
 # 把一个一次处理全部数据的函数 fn，包装成分批（分块）处理的版本，防止数据量太大时显存溢出
@@ -255,6 +254,7 @@ def create_nerf(args):
         'use_view_dirs': args.use_view_dirs,
         'white_bkgd': args.white_bkgd,
         'raw_noise_std': args.raw_noise_std,
+        'debug': args.debug,
     }
 
     # NDC only good for LLFF-style forward facing data
@@ -332,7 +332,8 @@ def render_rays(ray_batch,
                 white_bkgd=False,
                 raw_noise_std=0.,
                 verbose=False,
-                pytest=False):
+                pytest=False,
+                debug=False):
     """Volumetric rendering.
     Args:
       ray_batch: array of shape [batch_size, ...]. All information necessary
@@ -352,6 +353,7 @@ def render_rays(ray_batch,
       white_bkgd: bool. If True, assume a white background.
       raw_noise_std: ...
       verbose: bool. If True, print more debugging info.
+      debug: bool. If True, report outputs that contain nan or inf.
     Returns:
       rgb_map: [num_rays, 3]. Estimated RGB color of a ray. Comes from fine model.
       disp_map: [num_rays]. Disparity map. 1 / depth.
@@ -430,7 +432,7 @@ def render_rays(ray_batch,
         ret['raw'] = raw
 
     for k in ret:
-        if (torch.isnan(ret[k]).any() or torch.isinf(ret[k]).any()) and DEBUG:
+        if debug and not torch.isfinite(ret[k]).all():
             print(f"! [Numerical Error] {k} contains nan or inf.")
 
     return ret
@@ -556,6 +558,8 @@ def config_parser():
 
     parser.add_argument("--seed", type=int, default=0,
                         help='seed for NumPy and PyTorch random number generators')
+    parser.add_argument("--debug", action='store_true',
+                        help='report nan or inf in rendering outputs and enable autograd anomaly detection')
 
     return parser
 
@@ -568,6 +572,10 @@ def train():
     # 固定随机种子：torch.manual_seed 覆盖 CPU 和所有 CUDA 设备，rng 用于训练中的 NumPy 随机操作
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
+
+    # 反向传播出现 nan 时定位到产生它的前向操作，会明显拖慢训练，只在调试时打开
+    if args.debug:
+        torch.autograd.set_detect_anomaly(True)
 
     # Load data
     K = None
