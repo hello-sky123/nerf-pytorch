@@ -7,9 +7,8 @@ import numpy as np
 
 # Misc
 img2mse = lambda x, y: torch.mean((x - y) ** 2)
-# NOTE: the log(10) constant is built on x's own device/dtype. The legacy
-# torch.Tensor([10.]) constructor ignores torch.set_default_device(), so it would
-# land on the CPU and raise a cross-device error against a CUDA x.
+# NOTE: the log(10) constant is built on x's own device/dtype, so this works
+# whichever device x is on.
 mse2psnr = lambda x: -10. * \
     torch.log(x) / torch.log(torch.tensor([10.], dtype=x.dtype, device=x.device))
 to8b = lambda x: (255 * np.clip(x, 0, 1)).astype(np.uint8)
@@ -41,9 +40,9 @@ class Embedder:
         N_freqs = self.kwargs['num_freqs']
 
         if self.kwargs['log_sampling']:
-            freq_bands = 2. ** torch.linspace(0., max_freq, steps=N_freqs)
+            freq_bands = (2. ** torch.linspace(0., max_freq, steps=N_freqs)).tolist()
         else:
-            freq_bands = torch.linspace(2. ** 0., 2. ** max_freq, steps=N_freqs)
+            freq_bands = torch.linspace(2. ** 0., 2. ** max_freq, steps=N_freqs).tolist()
 
         for freq in freq_bands:
             for p_fn in self.kwargs['periodic_fns']:
@@ -140,7 +139,8 @@ class NeRF(nn.Module):
 # 获取光线，模拟真实相机的光学原理，从相机的中心出发，穿过照片上的每一个像素，向三维世界发射几十万条虚拟射线
 def get_rays(H, W, K, c2w):
     # 生成尺寸为 W 行 H 列的二维网格，indexing='ij' 表示第一个输入沿输出的第 0 维变化，第二个输入沿第 1 维变化
-    i, j = torch.meshgrid(torch.linspace(0, W - 1, W), torch.linspace(0, H - 1, H),
+    i, j = torch.meshgrid(torch.linspace(0, W - 1, W, device=c2w.device),
+                          torch.linspace(0, H - 1, H, device=c2w.device),
                           indexing='ij')  # PyTorch's meshgrid has indexing='ij'
     i = i.t()
     j = j.t()
@@ -201,10 +201,10 @@ def sample_pdf(bins, weights, n_samples, det=False, pytest=False):
 
     # Take uniform samples
     if det:
-        u = torch.linspace(0., 1., steps=n_samples)
+        u = torch.linspace(0., 1., steps=n_samples, device=cdf.device)
         u = u.expand(list(cdf.shape[:-1]) + [n_samples])
     else:
-        u = torch.rand(list(cdf.shape[:-1]) + [n_samples])
+        u = torch.rand(list(cdf.shape[:-1]) + [n_samples], device=cdf.device)
 
     # Pytest, overwrite u with NumPy's fixed random numbers
     if pytest:
@@ -215,8 +215,8 @@ def sample_pdf(bins, weights, n_samples, det=False, pytest=False):
             u = np.broadcast_to(u, new_shape)
         else:
             u = np.random.rand(*new_shape)
-        # match cdf's device/dtype: the det branch above yields a read-only
-        # broadcast view, and torch.Tensor() would ignore set_default_device().
+        # match cdf's device/dtype; torch.tensor copies, so the read-only
+        # broadcast view from the det branch is fine.
         u = torch.tensor(u, dtype=cdf.dtype, device=cdf.device)
 
     # Invert CDF
