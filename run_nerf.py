@@ -25,7 +25,6 @@ if hasattr(torch, 'accelerator'):
         device = torch.device('cpu')
 else:
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-np.random.seed(0)
 DEBUG = False
 
 
@@ -555,6 +554,9 @@ def config_parser():
     parser.add_argument("--video_interval", type=int, default=50000,
                         help='frequency of render_poses video saving')
 
+    parser.add_argument("--seed", type=int, default=0,
+                        help='seed for NumPy and PyTorch random number generators')
+
     return parser
 
 
@@ -562,6 +564,10 @@ def train():
 
     parser = config_parser()  # 只完成了参数注册，还没有读命令行，也没有读配置文件
     args = parser.parse_args()  # 解析命令行参数、配置文件参数
+
+    # 固定随机种子：torch.manual_seed 覆盖 CPU 和所有 CUDA 设备，rng 用于训练中的 NumPy 随机操作
+    torch.manual_seed(args.seed)
+    rng = np.random.default_rng(args.seed)
 
     # Load data
     K = None
@@ -727,7 +733,7 @@ def train():
         rays_rgb = np.stack([rays_rgb[i] for i in i_train], 0)  # train images only
         rays_rgb = np.reshape(rays_rgb, [-1, 3, 3])  # [len(i_train) * H * W, ro + rd + rgb, 3]
         print('shuffle rays')
-        np.random.shuffle(rays_rgb)
+        rng.shuffle(rays_rgb)
 
         print('done')
         rays_rgb = torch.tensor(rays_rgb, dtype=torch.float32, device=device)
@@ -760,7 +766,7 @@ def train():
 
         else:
             # Random from one image
-            img_i = np.random.choice(i_train)  # 从训练集的图像中随机选择一张图像
+            img_i = rng.choice(i_train)  # 从训练集的图像中随机选择一张图像
             target = images[img_i]
             target = torch.tensor(target, dtype=torch.float32, device=device)
             pose = poses[img_i, :3, :4]
@@ -788,7 +794,7 @@ def train():
 
             coords = torch.reshape(coords, [-1, 2])  # (H * W, 2)
             # 随机选择 n_rand 个像素点的坐标（不可重复选择）
-            select_indices = np.random.choice(
+            select_indices = rng.choice(
                 coords.shape[0], size=n_rand, replace=False)  # (n_rand,)
             # coords 是 float32 类型的，需要转换为 long 类型才能作为索引使用
             select_coords = coords[select_indices].long()  # (n_rand, 2)
