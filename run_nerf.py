@@ -17,8 +17,12 @@ from run_nerf_helpers import (NeRF, get_embedder, get_rays, get_rays_np, img2mse
                               ndc_rays, sample_pdf, to8b)
 
 
+# current_accelerator() 只反映 PyTorch 编译时带的后端，要先用 is_available() 确认运行时可用
 if hasattr(torch, 'accelerator'):
-    device = torch.accelerator.current_accelerator() or torch.device('cpu')
+    if torch.accelerator.is_available():
+        device = torch.accelerator.current_accelerator()
+    else:
+        device = torch.device('cpu')
 else:
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 np.random.seed(0)
