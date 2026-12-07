@@ -550,8 +550,6 @@ def config_parser():
     # logging/saving options
     parser.add_argument("--print_interval", type=int, default=100,
                         help='frequency of console printout and metric loggin')
-    parser.add_argument("--img_interval", type=int, default=500,
-                        help='frequency of tensorboard image logging')
     parser.add_argument("--weights_interval", type=int, default=10000,
                         help='frequency of weight ckpt saving')
     parser.add_argument("--testset_interval", type=int, default=50000,
