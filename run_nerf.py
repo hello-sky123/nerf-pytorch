@@ -154,6 +154,9 @@ def render_path(render_poses: torch.Tensor, hwf, K, chunk, render_kwargs, gt_img
         H = H // render_factor
         W = W // render_factor
         focal = focal / render_factor
+        # get_rays 用的是 K 而不是 focal，所以焦距和主点也要一起缩小，否则只是裁掉画面中心一块
+        K = np.asarray(K, dtype=np.float32).copy()
+        K[:2] /= render_factor
 
     rgbs = []
     disps = []
