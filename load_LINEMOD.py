@@ -1,10 +1,11 @@
 import json
 import os
 
-import cv2
 import imageio.v2 as imageio
 import numpy as np
 import torch
+
+from load_blender import resize_area
 
 
 def trans_t(t):
@@ -90,7 +91,7 @@ def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):
     for i, frame in enumerate(frames):
         img = first_img if i == 0 else read_image(frame)
         if half_res:
-            img = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
+            img = resize_area(img, W, H)
         imgs[i] = img
     poses = np.array([frame['transform_matrix'] for frame in frames], dtype=np.float32)
 

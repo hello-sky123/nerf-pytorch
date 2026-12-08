@@ -1,10 +1,27 @@
 import json
 import os
 
-import cv2
 import imageio.v2 as imageio
 import numpy as np
 import torch
+
+
+def _area_weights(src, dst):
+    """缩小一个轴时每个输出像素的面积权重，[dst, src]。
+    输出像素 i 覆盖输入坐标 [i * src / dst, (i + 1) * src / dst)，权重是它与各输入像素的重叠长度"""
+    edges = np.arange(dst + 1) * (src / dst)  # 输出像素边界在输入坐标系里的位置
+    idx = np.arange(src)
+    overlap = np.minimum(edges[1:, None], idx + 1) - np.maximum(edges[:-1, None], idx)
+    w = np.clip(overlap, 0., None)
+    return (w / w.sum(1, keepdims=True)).astype(np.float32)
+
+
+def resize_area(img, W, H):
+    """把 [H, W, C] 的图像按面积平均缩小到 (H, W)，等价于
+    cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)（逐元素差 float32 的最后一位）。
+    面积权重沿两个轴可分离，先竖后横各做一次矩阵乘即可，不必为这一处缩放引入 OpenCV"""
+    rows = np.tensordot(_area_weights(img.shape[0], H), img, axes=(1, 0))  # [H, W_in, C]
+    return np.tensordot(_area_weights(img.shape[1], W), rows, axes=(1, 1)).transpose(1, 0, 2)
 
 
 def trans_t(t):
@@ -89,7 +106,7 @@ def load_blender_data(base_dir, half_res=False, test_skip=1):
     for i, frame in enumerate(frames):
         img = first_img if i == 0 else read_image(frame)
         if half_res:
-            img = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
+            img = resize_area(img, W, H)
         imgs[i] = img
     # 读位姿，float32 类型的 ndarray, [N, 4, 4]
     poses = np.array([frame['transform_matrix'] for frame in frames], dtype=np.float32)
