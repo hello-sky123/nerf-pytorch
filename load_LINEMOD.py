@@ -47,36 +47,25 @@ def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):
         with open(os.path.join(base_dir, f'transforms_{s}.json'), 'r') as fp:
             metas[s] = json.load(fp)
 
-    all_imgs = []
-    all_poses = []
-    counts = [0]
+    # 先确定每个子集读哪些帧，算出总帧数，以便一次性分配最终大小的图像数组
+    split_frames = []
     for s in splits:
-        meta = metas[s]
-        imgs = []
-        poses = []
-        if s == 'train' or test_skip == 0:
-            skip = 1
-        else:
-            skip = test_skip
-
-        for idx_test, frame in enumerate(meta['frames'][::skip]):
-            f_name = frame['file_path']
-            if s == 'test':
-                print(f"{idx_test}th test frame: {f_name}")
-            imgs.append(imageio.imread(f_name))
-            poses.append(np.array(frame['transform_matrix']))
-        imgs = (np.array(imgs) / 255.).astype(np.float32)  # keep all 4 channels (RGBA)
-        poses = np.array(poses).astype(np.float32)
-        counts.append(counts[-1] + imgs.shape[0])
-        all_imgs.append(imgs)
-        all_poses.append(poses)
-
+        skip = 1 if s == 'train' or test_skip == 0 else test_skip
+        frames = metas[s]['frames'][::skip]
+        if s == 'test':
+            for idx_test, frame in enumerate(frames):
+                print(f"{idx_test}th test frame: {frame['file_path']}")
+        split_frames.append(frames)
+    counts = np.cumsum([0] + [len(f) for f in split_frames])
     i_split = [np.arange(counts[i], counts[i + 1]) for i in range(3)]
+    frames = [frame for f in split_frames for frame in f]
 
-    imgs = np.concatenate(all_imgs, 0)
-    poses = np.concatenate(all_poses, 0)
+    def read_image(frame):
+        return (imageio.imread(frame['file_path']) / 255.).astype(np.float32)  # keep all 4 channels (RGBA)
 
-    H, W = imgs[0].shape[:2]
+    # 读第一张图得到分辨率，JSON 里没有记录图像尺寸
+    first_img = read_image(frames[0])
+    H, W = first_img.shape[:2]
     # Read the split explicitly instead of relying on `meta` leaking out of the
     # loop above. 'test' is the last split, so this is the value the leaked
     # variable held.
@@ -92,11 +81,18 @@ def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):
         W = W // 2
         focal = focal / 2.
 
-        imgs_half_res = np.zeros((imgs.shape[0], H, W, 3))
-        for i, img in enumerate(imgs):
-            imgs_half_res[i] = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
-        imgs = imgs_half_res
-        # imgs = tf.image.resize_area(imgs, [400, 400]).numpy()
+    # 按最终尺寸一次分配，逐张缩放后写入，避免同时持有多份全分辨率副本。
+    # half_res 时沿用原来的输出格式：float64、3 通道
+    if half_res:
+        imgs = np.empty((len(frames), H, W, 3), dtype=np.float64)
+    else:
+        imgs = np.empty((len(frames), *first_img.shape), dtype=np.float32)
+    for i, frame in enumerate(frames):
+        img = first_img if i == 0 else read_image(frame)
+        if half_res:
+            img = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
+        imgs[i] = img
+    poses = np.array([frame['transform_matrix'] for frame in frames], dtype=np.float32)
 
     near = np.floor(min(metas['train']['near'], metas['test']['near']))
     far = np.ceil(max(metas['train']['far'], metas['test']['far']))
