@@ -3,41 +3,40 @@ import os
 
 import imageio.v2 as imageio
 import numpy as np
-import torch
 
 from load_blender import resize_area
 
 
 def trans_t(t):
-    return torch.tensor([
+    return np.array([
         [1, 0, 0, 0],
         [0, 1, 0, 0],
         [0, 0, 1, t],
-        [0, 0, 0, 1]], dtype=torch.float32)
+        [0, 0, 0, 1]], dtype=np.float32)
 
 
 def rot_phi(phi):
-    return torch.tensor([
+    return np.array([
         [1, 0, 0, 0],
         [0, np.cos(phi), -np.sin(phi), 0],
         [0, np.sin(phi), np.cos(phi), 0],
-        [0, 0, 0, 1]], dtype=torch.float32)
+        [0, 0, 0, 1]], dtype=np.float32)
 
 
 def rot_theta(th):
-    return torch.tensor([
+    return np.array([
         [np.cos(th), 0, -np.sin(th), 0],
         [0, 1, 0, 0],
         [np.sin(th), 0, np.cos(th), 0],
-        [0, 0, 0, 1]], dtype=torch.float32)
+        [0, 0, 0, 1]], dtype=np.float32)
 
 
 def pose_spherical(theta, phi, radius):
     c2w = trans_t(radius)
     c2w = rot_phi(phi / 180. * np.pi) @ c2w
     c2w = rot_theta(theta / 180. * np.pi) @ c2w
-    c2w = torch.tensor([[-1., 0., 0., 0.], [0., 0., 1., 0.],
-                        [0., 1., 0., 0.], [0., 0., 0., 1.]]) @ c2w
+    c2w = np.array([[-1., 0., 0., 0.], [0., 0., 1., 0.],
+                    [0., 1., 0., 0.], [0., 0., 0., 1.]], dtype=np.float32) @ c2w
     return c2w
 
 
@@ -74,8 +73,8 @@ def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):
     K = metas['test']['frames'][0]['intrinsic_matrix']
     print(f"Focal: {focal}")
 
-    render_poses = torch.stack([pose_spherical(angle, -30.0, 4.0)
-                               for angle in np.linspace(-180, 180, 40 + 1)[:-1]], 0)
+    render_poses = np.stack([pose_spherical(angle, -30.0, 4.0)
+                             for angle in np.linspace(-180, 180, 40 + 1)[:-1]], 0)
 
     if half_res:
         H = H // 2

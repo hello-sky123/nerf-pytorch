@@ -3,7 +3,6 @@ import os
 
 import imageio.v2 as imageio
 import numpy as np
-import torch
 
 
 def _area_weights(src, dst):
@@ -38,29 +37,29 @@ def resize_area(img, W, H):
 
 
 def trans_t(t):
-    return torch.tensor([
+    return np.array([
         [1., 0., 0., 0.],
         [0., 1., 0., 0.],
         [0., 0., 1., t],
-        [0., 0., 0., 1.]], dtype=torch.float32)
+        [0., 0., 0., 1.]], dtype=np.float32)
 
 
 def rot_phi(phi):
-    return torch.tensor([
+    return np.array([
         [1., 0., 0., 0.],
         [0., np.cos(phi), -np.sin(phi), 0.],
         [0., np.sin(phi), np.cos(phi), 0.],
-        [0., 0., 0., 1.]], dtype=torch.float32)
+        [0., 0., 0., 1.]], dtype=np.float32)
 
 
 # 矩阵是标准绕 y 轴旋转 R_y(-th)。换到 blender 世界系后，th 增大时相机从 +Y 转向 +X，
 # 从 +Z 往下看是顺时针，和地图方位角的方向相同
 def rot_theta(th):
-    return torch.tensor([
+    return np.array([
         [np.cos(th), 0., -np.sin(th), 0.],
         [0., 1., 0., 0.],
         [np.sin(th), 0., np.cos(th), 0.],
-        [0., 0., 0., 1.]], dtype=torch.float32)
+        [0., 0., 0., 1.]], dtype=np.float32)
 
 
 # 世界系是 blender 约定：Z 朝上的右手系。相机系是 OpenGL 约定：x 朝右、y 朝上，沿 -z 观察。
@@ -71,10 +70,10 @@ def pose_spherical(theta, phi, radius):
     c2w = trans_t(radius)
     c2w = rot_phi(phi / 180. * np.pi) @ c2w
     c2w = rot_theta(theta / 180. * np.pi) @ c2w
-    c2w = torch.tensor([[-1., 0., 0., 0.],
-                        [0., 0., 1., 0.],
-                        [0., 1., 0., 0.],
-                        [0., 0., 0., 1.]]) @ c2w
+    c2w = np.array([[-1., 0., 0., 0.],
+                    [0., 0., 1., 0.],
+                    [0., 1., 0., 0.],
+                    [0., 0., 0., 1.]], dtype=np.float32) @ c2w
     return c2w
 
 
@@ -128,7 +127,7 @@ def load_blender_data(base_dir, half_res=False, test_skip=1):
     # 测试时渲染的相机轨迹：俯角 30°、半径 4 的水平圆周，绕一圈均匀取 40 个方位角。
     # linspace 的首尾（-180° 和 180°）是同一个方位角，去掉末尾一个免得重复
     n_views, phi, radius = 40, -30.0, 4.0
-    render_poses = torch.stack([pose_spherical(angle, phi, radius)
-                                for angle in np.linspace(-180, 180, n_views + 1)[:-1]], 0)
+    render_poses = np.stack([pose_spherical(angle, phi, radius)
+                             for angle in np.linspace(-180, 180, n_views + 1)[:-1]], 0)
 
     return imgs, poses, render_poses, (H, W, focal), i_split
