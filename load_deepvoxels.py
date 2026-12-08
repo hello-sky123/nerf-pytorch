@@ -79,27 +79,27 @@ def load_dv_data(scene='cube', base_dir='/data/deepvoxels', test_skip=8):
     valposes = dir2poses(f'{base_dir}/validation/{scene}/pose')
     valposes = valposes[::test_skip]
 
-    imgfiles = [f for f in sorted(os.listdir(os.path.join(deepvoxels_base, 'rgb')))
-                if f.endswith('png')]
-    imgs = np.stack([imageio.imread(os.path.join(deepvoxels_base, 'rgb', f)) / 255.
-                     for f in imgfiles], 0).astype(np.float32)
+    def rgb_files(dir_path, skip=1):
+        files = [f for f in sorted(os.listdir(dir_path)) if f.endswith('png')]
+        return [os.path.join(dir_path, f) for f in files[::skip]]
 
-    testimgd = f'{base_dir}/test/{scene}/rgb'
-    imgfiles = [f for f in sorted(os.listdir(testimgd)) if f.endswith('png')]
-    testimgs = np.stack([imageio.imread(os.path.join(testimgd, f)) / 255.
-                         for f in imgfiles[::test_skip]], 0).astype(np.float32)
-
-    valimgd = f'{base_dir}/validation/{scene}/rgb'
-    imgfiles = [f for f in sorted(os.listdir(valimgd)) if f.endswith('png')]
-    valimgs = np.stack([imageio.imread(os.path.join(valimgd, f)) / 255.
-                        for f in imgfiles[::test_skip]], 0).astype(np.float32)
-
-    all_imgs = [imgs, valimgs, testimgs]
-    counts = [0] + [x.shape[0] for x in all_imgs]
-    counts = np.cumsum(counts)
+    # train / validation / test 的顺序与下面 poses 的拼接顺序一致
+    split_files = [rgb_files(os.path.join(deepvoxels_base, 'rgb')),
+                   rgb_files(f'{base_dir}/validation/{scene}/rgb', test_skip),
+                   rgb_files(f'{base_dir}/test/{scene}/rgb', test_skip)]
+    counts = np.cumsum([0] + [len(f) for f in split_files])
     i_split = [np.arange(counts[i], counts[i + 1]) for i in range(3)]
+    img_files = [f for files in split_files for f in files]
 
-    imgs = np.concatenate(all_imgs, 0)
+    def read_image(path):
+        return (imageio.imread(path) / 255.).astype(np.float32)
+
+    # 按最终尺寸一次分配，逐张写入，避免同时持有每个子集的副本和拼接后的副本
+    first_img = read_image(img_files[0])
+    imgs = np.empty((len(img_files), *first_img.shape), dtype=np.float32)
+    for i, path in enumerate(img_files):
+        imgs[i] = first_img if i == 0 else read_image(path)
+
     poses = np.concatenate([poses, valposes, testposes], 0)
 
     render_poses = testposes
