@@ -55,53 +55,46 @@ def load_blender_data(base_dir, half_res=False, test_skip=1):
         with open(os.path.join(base_dir, f'transforms_{s}.json'), 'r') as fp:
             metas[s] = json.load(fp)  # 读取 JSON 文本，解析 JSON，将其转换为 Python 对象（各数据类型一一映射过来
 
-    all_imgs = []
-    all_poses = []
-    counts = [0]  # 累计帧数
+    # 先确定每个子集读哪些帧（隔 skip 帧读取），算出总帧数，以便一次性分配最终大小的图像数组
+    split_frames = []
     for s in splits:
-        meta = metas[s]
-        imgs = []
-        poses = []
-        if s == 'train' or test_skip == 0:
-            skip = 1
-        else:
-            skip = test_skip
-
-        # 隔 skip 帧读取图像和位姿
-        for frame in meta['frames'][::skip]:
-            f_name = os.path.join(base_dir, frame['file_path'] + '.png')
-            imgs.append(imageio.imread(f_name))  # 读图，uint8 类型的 ndarray, [H, W, 4]
-            # 读位姿，float32 类型的 ndarray, [4, 4]
-            poses.append(np.array(frame['transform_matrix'], dtype=np.float32))
-        imgs = np.array(imgs, dtype=np.float32) / 255.  # keep all 4 channels (RGBA)
-        poses = np.array(poses)
-        counts.append(counts[-1] + imgs.shape[0])
-        all_imgs.append(imgs)
-        all_poses.append(poses)
-
+        skip = 1 if s == 'train' or test_skip == 0 else test_skip
+        split_frames.append(metas[s]['frames'][::skip])
+    counts = np.cumsum([0] + [len(f) for f in split_frames])  # 累计帧数
     # 将边界变成索引区间，为三个子集分别生成索引列表
     i_split = [np.arange(counts[i], counts[i + 1]) for i in range(3)]
+    frames = [frame for f in split_frames for frame in f]
 
-    imgs = np.concatenate(all_imgs, 0)  # 按元素的第一维连接，结果和列表中的元素维度相同
-    poses = np.concatenate(all_poses, 0)
+    def read_image(frame):
+        f_name = os.path.join(base_dir, frame['file_path'] + '.png')
+        img = imageio.imread(f_name).astype(np.float32)  # 读图，uint8 [H, W, 4] 转为 float32
+        img /= 255.  # keep all 4 channels (RGBA)
+        return img
 
-    H, W = imgs[0].shape[:2]
+    # 读第一张图得到分辨率，blender 的 JSON 里没有记录图像尺寸
+    first_img = read_image(frames[0])
+    H, W = first_img.shape[:2]
 
     # camera_angle_x 是相机的水平视场角
     camera_angle_x = float(metas['test']['camera_angle_x'])
     focal = 0.5 * W / np.tan(0.5 * camera_angle_x)
-
-    render_poses = torch.stack([pose_spherical(angle, -30.0, 4.0)
-                                for angle in np.linspace(-180, 180, 40 + 1)[:-1]], 0)
 
     if half_res:
         H = H // 2
         W = W // 2
         focal = focal / 2.
 
-        imgs_half_res = np.zeros((imgs.shape[0], H, W, 4), dtype=np.float32)
-        for i, img in enumerate(imgs):
-            imgs_half_res[i] = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
-        imgs = imgs_half_res
+    # 按最终尺寸一次分配，逐张缩放后写入，避免同时持有多份全分辨率副本
+    imgs = np.empty((len(frames), H, W, 4), dtype=np.float32)
+    for i, frame in enumerate(frames):
+        img = first_img if i == 0 else read_image(frame)
+        if half_res:
+            img = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
+        imgs[i] = img
+    # 读位姿，float32 类型的 ndarray, [N, 4, 4]
+    poses = np.array([frame['transform_matrix'] for frame in frames], dtype=np.float32)
+
+    render_poses = torch.stack([pose_spherical(angle, -30.0, 4.0)
+                                for angle in np.linspace(-180, 180, 40 + 1)[:-1]], 0)
 
     return imgs, poses, render_poses, (H, W, focal), i_split
