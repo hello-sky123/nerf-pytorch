@@ -128,8 +128,12 @@ def _load_data(base_dir, factor=None, width=None, height=None, load_imgs=True):
         # so plain imread already matches the intended behaviour.
         return imageio.imread(f)
 
-    imgs = imgs = [imread(f)[..., :3] / 255. for f in imgfiles]
-    imgs = np.stack(imgs, -1)
+    # 按最终形状一次分配，逐张写入，避免同时持有 N 张图的列表和堆叠后的副本。
+    # 直接存成 float32（调用方随后也会转成 float32），逐个元素的舍入结果与先堆叠再 astype 相同
+    # 内存按 [N, H, W, 3] 排布，再以 [H, W, 3, N] 的视图返回，调用方 moveaxis 回来时不必复制
+    imgs = np.moveaxis(np.empty((len(imgfiles), *sh[:2], 3), dtype=np.float32), 0, -1)
+    for i, f in enumerate(imgfiles):
+        imgs[..., i] = imread(f)[..., :3] / 255.
 
     print('Loaded image data', imgs.shape, poses[:, -1, 0])
     return poses, bds, imgs
@@ -273,7 +277,7 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
     # Correct rotation matrix ordering and move variable dim to axis 0
     poses = np.concatenate([poses[:, 1:2, :], -poses[:, 0:1, :], poses[:, 2:, :]], 1)
     poses = np.moveaxis(poses, -1, 0).astype(np.float32)
-    imgs = np.moveaxis(imgs, -1, 0).astype(np.float32)
+    imgs = np.moveaxis(imgs, -1, 0).astype(np.float32, copy=False)  # 已是连续的 float32，不复制
     images = imgs
     bds = np.moveaxis(bds, -1, 0).astype(np.float32)
 
@@ -341,7 +345,7 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
     i_test = np.argmin(dists)
     print('HOLDOUT view is', i_test)
 
-    images = images.astype(np.float32)
+    images = images.astype(np.float32, copy=False)
     poses = poses.astype(np.float32)
 
     return images, poses, bds, render_poses, i_test
