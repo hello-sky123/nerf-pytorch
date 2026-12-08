@@ -69,9 +69,9 @@ def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):
     # Read the split explicitly instead of relying on `meta` leaking out of the
     # loop above. 'test' is the last split, so this is the value the leaked
     # variable held.
-    focal = float(metas['test']['frames'][0]['intrinsic_matrix'][0][0])
-    K = metas['test']['frames'][0]['intrinsic_matrix']
-    print(f"Focal: {focal}")
+    # LINEMOD 的 JSON 带了完整的 K，主点不一定在画面中心，所以直接用它而不是只取焦距
+    K = np.array(metas['test']['frames'][0]['intrinsic_matrix'], dtype=np.float32)
+    print(f"Focal: {float(K[0, 0])}")
 
     render_poses = np.stack([pose_spherical(angle, -30.0, 4.0)
                              for angle in np.linspace(-180, 180, 40 + 1)[:-1]], 0)
@@ -79,7 +79,10 @@ def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):
     if half_res:
         H = H // 2
         W = W // 2
-        focal = focal / 2.
+        # 图像缩小一半，焦距和主点都要跟着减半，否则 get_rays 会按原分辨率的内参取光线方向。
+        # 原来只缩了单独返回的 focal，而真正送进 get_rays 的是这个 K，缩放被漏掉了
+        K = K.copy()
+        K[:2] /= 2.
 
     # 按最终尺寸一次分配，逐张缩放后写入，避免同时持有多份全分辨率副本。
     # half_res 时沿用原来的输出格式：float64、3 通道
@@ -96,4 +99,4 @@ def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):
 
     near = np.floor(min(metas['train']['near'], metas['test']['near']))
     far = np.ceil(max(metas['train']['far'], metas['test']['far']))
-    return imgs, poses, render_poses, [H, W, focal], K, i_split, near, far
+    return imgs, poses, render_poses, (H, W, K), i_split, near, far

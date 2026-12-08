@@ -2,6 +2,8 @@ import os
 import numpy as np
 import imageio.v2 as imageio
 
+from load_blender import intrinsics
+
 
 def load_dv_data(scene='cube', base_dir='/data/deepvoxels', test_skip=8):
 
@@ -56,7 +58,8 @@ def load_dv_data(scene='cube', base_dir='/data/deepvoxels', test_skip=8):
     full_intrinsic, grid_barycenter, scale, near_plane, world2cam_poses = parse_intrinsics(
         os.path.join(deepvoxels_base, 'intrinsics.txt'), H)
     print(full_intrinsic, grid_barycenter, scale, near_plane, world2cam_poses)
-    focal = full_intrinsic[0, 0]
+    # full_intrinsic 里也有主点，但沿用原来的做法：只取焦距，主点按画面中心算
+    focal = float(full_intrinsic[0, 0])
     print(H, W, focal)
 
     def dir2poses(posedir):
@@ -106,4 +109,4 @@ def load_dv_data(scene='cube', base_dir='/data/deepvoxels', test_skip=8):
 
     print(poses.shape, imgs.shape)
 
-    return imgs, poses, render_poses, [H, W, focal], i_split
+    return imgs, poses, render_poses, (H, W, intrinsics(focal, W, H)), i_split

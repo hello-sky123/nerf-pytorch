@@ -9,7 +9,7 @@ import torch
 import torch.nn.functional as F
 from tqdm import tqdm, trange
 
-from load_blender import load_blender_data
+from load_blender import intrinsics, load_blender_data
 from load_deepvoxels import load_dv_data
 from load_LINEMOD import load_LINEMOD_data
 from load_llff import load_llff_data
@@ -144,18 +144,17 @@ def render(H, W, K, chunk=1024 * 32, rays=None, c2w=None, ndc=True,
     return ret_list + [ret_dict]
 
 
-def render_path(render_poses: torch.Tensor, hwf, K, chunk, render_kwargs, gt_imgs=None,
+def render_path(render_poses: torch.Tensor, hwf, chunk, render_kwargs, gt_imgs=None,
                 save_dir=None, render_factor=0):
 
-    H, W, focal = hwf
+    H, W, K = hwf
 
     if render_factor != 0:
         # Render downsampled for speed
         H = H // render_factor
         W = W // render_factor
-        focal = focal / render_factor
-        # get_rays 用的是 K 而不是 focal，所以焦距和主点也要一起缩小，否则只是裁掉画面中心一块
-        K = np.asarray(K, dtype=np.float32).copy()
+        # 焦距和主点要跟着画面一起缩小，否则只是裁掉画面中心一块
+        K = K.copy()
         K[:2] /= render_factor
 
     rgbs = []
@@ -579,12 +578,13 @@ def train():
         torch.autograd.set_detect_anomaly(True)
 
     # Load data
-    K = None
     if args.dataset_type == 'llff':
         images, poses, bds, render_poses, i_test = load_llff_data(args.data_dir, args.factor,
                                                                   recenter=True, bd_factor=0.75,
                                                                   spherify=args.spherify)
-        hwf = poses[0, :3, -1]
+        # llff 把 H、W、焦距存在位姿矩阵的最后一列里
+        H, W, focal = poses[0, :3, -1]
+        hwf = (int(H), int(W), intrinsics(float(focal), int(W), int(H)))
         poses = poses[:, :3, :4]
         print('Loaded llff', images.shape, render_poses.shape, hwf, args.data_dir)
         if not isinstance(i_test, list):
@@ -625,9 +625,9 @@ def train():
             images = images[..., :3]
 
     elif args.dataset_type == 'LINEMOD':
-        images, poses, render_poses, hwf, K, i_split, near, far = load_LINEMOD_data(
+        images, poses, render_poses, hwf, i_split, near, far = load_LINEMOD_data(
             args.data_dir, args.half_res, args.test_skip)
-        print(f'Loaded LINEMOD, images shape: {images.shape}, hwf: {hwf}, K: {K}')
+        print(f'Loaded LINEMOD, images shape: {images.shape}, hwf: {hwf}')
         print(f'[CHECK HERE] near: {near}, far: {far}.')
         i_train, i_val, i_test = i_split
 
@@ -653,17 +653,8 @@ def train():
         print('Unknown dataset type', args.dataset_type, 'exiting')
         return
 
-    # Cast intrinsics to right types
-    H, W, focal = hwf
-    H, W = int(H), int(W)
-    hwf = [H, W, focal]
-
-    if K is None:
-        K = np.array([
-            [focal, 0, 0.5 * W],
-            [0, focal, 0.5 * H],
-            [0, 0, 1]
-        ], dtype=np.float32)
+    # 各加载器都返回 (H, W, K)，内参不必在这里再拼一次
+    H, W, K = hwf
 
     if args.render_test:
         render_poses = np.array(poses[i_test])
@@ -716,7 +707,7 @@ def train():
             os.makedirs(test_save_dir, exist_ok=True)
             print('test poses shape', render_poses.shape)
 
-            rgbs, _ = render_path(render_poses, hwf, K, args.chunk, render_kwargs_test,
+            rgbs, _ = render_path(render_poses, hwf, args.chunk, render_kwargs_test,
                                   gt_imgs=images, save_dir=test_save_dir,
                                   render_factor=args.render_factor)
             print('Done rendering', test_save_dir)
@@ -855,7 +846,7 @@ def train():
         if i % args.video_interval == 0 and i > 0:
             # Turn on testing mode
             with torch.no_grad():
-                rgbs, disps = render_path(render_poses, hwf, K, args.chunk, render_kwargs_test)
+                rgbs, disps = render_path(render_poses, hwf, args.chunk, render_kwargs_test)
             print('Done, saving', rgbs.shape, disps.shape)
             movie_base = os.path.join(base_dir, exp_name, f'{exp_name}_spiral_{i:06d}_')
             imageio.mimwrite(movie_base + 'rgb.mp4', to8b(rgbs), fps=30, quality=8)
@@ -867,7 +858,7 @@ def train():
             os.makedirs(test_save_dir, exist_ok=True)
             print('test poses shape', poses[i_test].shape)
             with torch.no_grad():
-                render_path(poses[i_test], hwf, K, args.chunk,
+                render_path(poses[i_test], hwf, args.chunk,
                             render_kwargs_test, gt_imgs=images[i_test],
                             save_dir=test_save_dir)
             print('Saved test set')

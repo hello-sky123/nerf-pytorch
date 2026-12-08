@@ -36,6 +36,15 @@ def resize_area(img, W, H):
     return np.tensordot(_area_weights(w, W), rows, axes=(1, 1)).transpose(1, 0, 2)
 
 
+def intrinsics(focal, W, H):
+    """针孔相机的内参矩阵，假设方形像素、主点在画面中心。
+    各加载器统一返回 K 而不是 focal，调用方就不必再替它们拼一次"""
+    return np.array([
+        [focal, 0., 0.5 * W],
+        [0., focal, 0.5 * H],
+        [0., 0., 1.]], dtype=np.float32)
+
+
 def trans_t(t):
     return np.array([
         [1., 0., 0., 0.],
@@ -130,4 +139,4 @@ def load_blender_data(base_dir, half_res=False, test_skip=1):
     render_poses = np.stack([pose_spherical(angle, phi, radius)
                              for angle in np.linspace(-180, 180, n_views + 1)[:-1]], 0)
 
-    return imgs, poses, render_poses, (H, W, focal), i_split
+    return imgs, poses, render_poses, (H, W, intrinsics(focal, W, H)), i_split
