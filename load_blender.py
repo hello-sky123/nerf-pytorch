@@ -17,11 +17,24 @@ def _area_weights(src, dst):
 
 
 def resize_area(img, W, H):
-    """把 [H, W, C] 的图像按面积平均缩小到 (H, W)，等价于
-    cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)（逐元素差 float32 的最后一位）。
-    面积权重沿两个轴可分离，先竖后横各做一次矩阵乘即可，不必为这一处缩放引入 OpenCV"""
-    rows = np.tensordot(_area_weights(img.shape[0], H), img, axes=(1, 0))  # [H, W_in, C]
-    return np.tensordot(_area_weights(img.shape[1], W), rows, axes=(1, 1)).transpose(1, 0, 2)
+    """把 [H_in, W_in, C] 的图像按面积平均缩小到 (H, W)，等价于
+    cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)（逐元素差 float32 的最后一位），
+    这样就不必为这一处缩放引入 OpenCV。只用于缩小，放大的权重不对"""
+    h, w = img.shape[:2]
+    if h % H == 0 and w % W == 0:
+        # 整数倍缩小（数据集都是这种情况，例如 half_res 的 800 -> 400）：
+        # 每个输出像素就是一个 fy * fx 的块的平均值，按块内偏移切片累加即可
+        fy, fx = h // H, w // W
+        acc = np.zeros((H, W, img.shape[-1]), dtype=np.float32)
+        for dy in range(fy):
+            for dx in range(fx):
+                acc += img[dy::fy, dx::fx]
+        acc /= fy * fx
+        return acc
+    # 非整数倍：输出像素的边界落在输入像素内部，要按重叠面积加权。
+    # 权重沿两个轴可分离，先竖后横各做一次矩阵乘
+    rows = np.tensordot(_area_weights(h, H), img, axes=(1, 0))  # [H, W_in, C]
+    return np.tensordot(_area_weights(w, W), rows, axes=(1, 1)).transpose(1, 0, 2)
 
 
 def trans_t(t):
