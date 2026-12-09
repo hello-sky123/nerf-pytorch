@@ -85,12 +85,8 @@ def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):
         K = K.copy()
         K[:2] /= 2.
 
-    # 按最终尺寸一次分配，逐张缩放后写入，避免同时持有多份全分辨率副本。
-    # half_res 时沿用原来的输出格式：float64、3 通道
-    if half_res:
-        imgs = np.empty((len(frames), H, W, 3), dtype=np.float64)
-    else:
-        imgs = np.empty((len(frames), *first_img.shape), dtype=np.float32)
+    # 按最终尺寸一次分配，逐张缩放后写入，避免同时持有多份全分辨率副本
+    imgs = np.empty((len(frames), H, W, first_img.shape[-1]), dtype=np.float32)
     for i, frame in enumerate(frames):
         img = first_img if i == 0 else read_image(frame)
         if half_res:
