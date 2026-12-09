@@ -2,7 +2,7 @@ import os
 import numpy as np
 import imageio.v2 as imageio
 
-from load_blender import intrinsics
+from scene_data import SceneData, intrinsics
 
 
 def load_dv_data(scene='cube', base_dir='/data/deepvoxels', test_skip=8):
@@ -109,4 +109,7 @@ def load_dv_data(scene='cube', base_dir='/data/deepvoxels', test_skip=8):
 
     print(poses.shape, imgs.shape)
 
-    return imgs, poses, render_poses, (H, W, intrinsics(focal, W, H)), i_split
+    # 相机分布在一个球面上，hemi_R 是球半径，物体在球心附近，取 [R-1, R+1]
+    hemi_R = float(np.mean(np.linalg.norm(poses[:, :3, -1], axis=-1)))
+    return SceneData(imgs, poses, render_poses, H, W, intrinsics(focal, W, H), *i_split,
+                     near=hemi_R - 1., far=hemi_R + 1.)

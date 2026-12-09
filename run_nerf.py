@@ -9,7 +9,7 @@ import torch
 import torch.nn.functional as F
 from tqdm import tqdm, trange
 
-from load_blender import intrinsics, load_blender_data
+from load_blender import load_blender_data
 from load_deepvoxels import load_dv_data
 from load_LINEMOD import load_LINEMOD_data
 from load_llff import load_llff_data
@@ -144,10 +144,8 @@ def render(H, W, K, chunk=1024 * 32, rays=None, c2w=None, ndc=True,
     return ret_list + [ret_dict]
 
 
-def render_path(render_poses: torch.Tensor, hwf, chunk, render_kwargs, gt_imgs=None,
+def render_path(render_poses: torch.Tensor, H, W, K, chunk, render_kwargs, gt_imgs=None,
                 save_dir=None, render_factor=0):
-
-    H, W, K = hwf
 
     if render_factor != 0:
         # Render downsampled for speed
@@ -579,82 +577,32 @@ def train():
 
     # Load data
     if args.dataset_type == 'llff':
-        images, poses, bds, render_poses, i_test = load_llff_data(args.data_dir, args.factor,
-                                                                  recenter=True, bd_factor=0.75,
-                                                                  spherify=args.spherify)
-        # llff 把 H、W、焦距存在位姿矩阵的最后一列里
-        H, W, focal = poses[0, :3, -1]
-        hwf = (int(H), int(W), intrinsics(float(focal), int(W), int(H)))
-        poses = poses[:, :3, :4]
-        print('Loaded llff', images.shape, render_poses.shape, hwf, args.data_dir)
-        if not isinstance(i_test, list):
-            i_test = [i_test]
-
-        if args.llff_hold > 0:
-            print('Auto LLFF holdout,', args.llff_hold)
-            i_test = np.arange(images.shape[0])[::args.llff_hold]
-
-        i_val = i_test
-        i_train = np.array([i for i in np.arange(int(images.shape[0])) if
-                            (i not in i_test and i not in i_val)])
-
-        print('DEFINING BOUNDS')
-        if args.no_ndc:
-            near = float(np.ndarray.min(bds) * 0.9)
-            far = float(np.ndarray.max(bds) * 1.)
-
-        else:
-            near = 0.
-            far = 1.
-        print('NEAR FAR', near, far)
-
+        scene = load_llff_data(args.data_dir, args.factor, spherify=args.spherify,
+                               no_ndc=args.no_ndc, llff_hold=args.llff_hold)
     elif args.dataset_type == 'blender':
-        images, poses, render_poses, hwf, i_split = load_blender_data(
-            args.data_dir, args.half_res, args.test_skip)
-        print('Loaded blender', images.shape, render_poses.shape, hwf, args.data_dir)
-        i_train, i_val, i_test = i_split  # 序列解包，数量必须严格匹配
-
-        near = 2.
-        far = 6.
-
-        # images[..., :3]，... 与维度数有关，:3 匹配一个维度，... 匹配剩余任意数量的维度
-        # R = αR_f + (1−α)R_b
-        if args.white_bkgd:
-            images = images[..., :3] * images[..., -1:] + (1. - images[..., -1:])
-        else:
-            images = images[..., :3]
-
+        scene = load_blender_data(args.data_dir, args.half_res, args.test_skip)
     elif args.dataset_type == 'LINEMOD':
-        images, poses, render_poses, hwf, i_split, near, far = load_LINEMOD_data(
-            args.data_dir, args.half_res, args.test_skip)
-        print(f'Loaded LINEMOD, images shape: {images.shape}, hwf: {hwf}')
-        print(f'[CHECK HERE] near: {near}, far: {far}.')
-        i_train, i_val, i_test = i_split
-
-        if args.white_bkgd:
-            images = images[..., :3] * images[..., -1:] + (1. - images[..., -1:])
-        else:
-            images = images[..., :3]
-
+        scene = load_LINEMOD_data(args.data_dir, args.half_res, args.test_skip)
     elif args.dataset_type == 'deepvoxels':
-
-        images, poses, render_poses, hwf, i_split = load_dv_data(scene=args.shape,
-                                                                 base_dir=args.data_dir,
-                                                                 test_skip=args.test_skip)
-
-        print('Loaded deepvoxels', images.shape, render_poses.shape, hwf, args.data_dir)
-        i_train, i_val, i_test = i_split
-
-        hemi_R = np.mean(np.linalg.norm(poses[:, :3, -1], axis=-1))
-        near = hemi_R - 1.
-        far = hemi_R + 1.
-
+        scene = load_dv_data(scene=args.shape, base_dir=args.data_dir, test_skip=args.test_skip)
     else:
         print('Unknown dataset type', args.dataset_type, 'exiting')
         return
 
-    # 各加载器都返回 (H, W, K)，内参不必在这里再拼一次
-    H, W, K = hwf
+    images, poses, render_poses = scene.images, scene.poses, scene.render_poses
+    H, W, K = scene.H, scene.W, scene.K
+    i_train, i_val, i_test = scene.i_train, scene.i_val, scene.i_test
+    near, far = scene.near, scene.far
+    print(f'Loaded {args.dataset_type}', images.shape, render_poses.shape, (H, W), args.data_dir)
+    print('K', K.tolist(), 'near', near, 'far', far)
+
+    # 带 alpha 通道（blender、LINEMOD）时去掉 alpha：要么按 R = αR_f + (1−α)R_b 合成到白色背景上，
+    # 要么直接丢弃
+    if images.shape[-1] == 4:
+        if args.white_bkgd:
+            images = images[..., :3] * images[..., -1:] + (1. - images[..., -1:])
+        else:
+            images = images[..., :3]
 
     if args.render_test:
         render_poses = np.array(poses[i_test])
@@ -707,7 +655,7 @@ def train():
             os.makedirs(test_save_dir, exist_ok=True)
             print('test poses shape', render_poses.shape)
 
-            rgbs, _ = render_path(render_poses, hwf, args.chunk, render_kwargs_test,
+            rgbs, _ = render_path(render_poses, H, W, K, args.chunk, render_kwargs_test,
                                   gt_imgs=images, save_dir=test_save_dir,
                                   render_factor=args.render_factor)
             print('Done rendering', test_save_dir)
@@ -849,7 +797,7 @@ def train():
         if i % args.video_interval == 0 and i > 0:
             # Turn on testing mode
             with torch.no_grad():
-                rgbs, disps = render_path(render_poses, hwf, args.chunk, render_kwargs_test)
+                rgbs, disps = render_path(render_poses, H, W, K, args.chunk, render_kwargs_test)
             print('Done, saving', rgbs.shape, disps.shape)
             movie_base = os.path.join(base_dir, exp_name, f'{exp_name}_spiral_{i:06d}_')
             imageio.mimwrite(movie_base + 'rgb.mp4', to8b(rgbs), fps=30, quality=8)
@@ -861,7 +809,7 @@ def train():
             os.makedirs(test_save_dir, exist_ok=True)
             print('test poses shape', poses[i_test].shape)
             with torch.no_grad():
-                render_path(poses[i_test], hwf, args.chunk,
+                render_path(poses[i_test], H, W, K, args.chunk,
                             render_kwargs_test, gt_imgs=images[i_test],
                             save_dir=test_save_dir)
             print('Saved test set')

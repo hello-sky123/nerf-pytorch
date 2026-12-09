@@ -5,6 +5,7 @@ import imageio.v2 as imageio
 import numpy as np
 
 from load_blender import resize_area
+from scene_data import SceneData
 
 
 def trans_t(t):
@@ -97,6 +98,6 @@ def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):
         imgs[i] = img
     poses = np.array([frame['transform_matrix'] for frame in frames], dtype=np.float32)
 
-    near = np.floor(min(metas['train']['near'], metas['test']['near']))
-    far = np.ceil(max(metas['train']['far'], metas['test']['far']))
-    return imgs, poses, render_poses, (H, W, K), i_split, near, far
+    near = float(np.floor(min(metas['train']['near'], metas['test']['near'])))
+    far = float(np.ceil(max(metas['train']['far'], metas['test']['far'])))
+    return SceneData(imgs, poses, render_poses, H, W, K, *i_split, near=near, far=far)

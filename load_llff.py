@@ -2,6 +2,8 @@ import numpy as np
 import os
 import imageio.v2 as imageio
 
+from scene_data import SceneData, intrinsics
+
 
 # Slightly modified version of LLFF data loading code
 # see https://github.com/Fyusion/LLFF for original
@@ -268,7 +270,7 @@ def spherify_poses(poses, bds):
 
 
 def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=False,
-                   path_zflat=False):
+                   path_zflat=False, no_ndc=False, llff_hold=8):
 
     # factor=8 downsamples original imgs by 8x
     poses, bds, imgs = _load_data(base_dir, factor=factor)
@@ -348,4 +350,21 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
     images = images.astype(np.float32, copy=False)
     poses = poses.astype(np.float32)
 
-    return images, poses, bds, render_poses, i_test
+    # llff 把 H、W、焦距放在位姿矩阵的最后一列里，摊开后位姿只留 [N, 3, 4]
+    H, W, focal = poses[0, :3, -1]
+    H, W = int(H), int(W)
+    poses = poses[:, :3, :4]
+
+    # 每隔 llff_hold 张取一张做测试集，验证集与测试集相同；llff_hold <= 0 时只留上面那一张
+    i_test = np.arange(len(images))[::llff_hold] if llff_hold > 0 else np.array([i_test])
+    if llff_hold > 0:
+        print('Auto LLFF holdout,', llff_hold)
+    i_train = np.array([i for i in np.arange(len(images)) if i not in i_test])
+
+    # 用 NDC 时光线被压缩到 [0, 1]，近远平面是固定的；不用 NDC 才按场景的深度范围取
+    print('DEFINING BOUNDS')
+    near, far = (float(bds.min() * 0.9), float(bds.max())) if no_ndc else (0., 1.)
+    print('NEAR FAR', near, far)
+
+    return SceneData(images, poses, render_poses, H, W, intrinsics(float(focal), W, H),
+                     i_train, i_test, i_test, near=near, far=far)

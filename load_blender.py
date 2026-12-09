@@ -4,6 +4,8 @@ import os
 import imageio.v2 as imageio
 import numpy as np
 
+from scene_data import SceneData, intrinsics
+
 
 def _area_weights(src, dst):
     """缩小一个轴时每个输出像素的面积权重，[dst, src]。
@@ -34,15 +36,6 @@ def resize_area(img, W, H):
     # 权重沿两个轴可分离，先竖后横各做一次矩阵乘
     rows = np.tensordot(_area_weights(h, H), img, axes=(1, 0))  # [H, W_in, C]
     return np.tensordot(_area_weights(w, W), rows, axes=(1, 1)).transpose(1, 0, 2)
-
-
-def intrinsics(focal, W, H):
-    """针孔相机的内参矩阵，假设方形像素、主点在画面中心。
-    各加载器统一返回 K 而不是 focal，调用方就不必再替它们拼一次"""
-    return np.array([
-        [focal, 0., 0.5 * W],
-        [0., focal, 0.5 * H],
-        [0., 0., 1.]], dtype=np.float32)
 
 
 def trans_t(t):
@@ -139,4 +132,6 @@ def load_blender_data(base_dir, half_res=False, test_skip=1):
     render_poses = np.stack([pose_spherical(angle, phi, radius)
                              for angle in np.linspace(-180, 180, n_views + 1)[:-1]], 0)
 
-    return imgs, poses, render_poses, (H, W, intrinsics(focal, W, H)), i_split
+    # blender 合成场景的物体都在原点附近，相机在半径约 4 的球面上，取 [2, 6] 覆盖整个物体
+    return SceneData(imgs, poses, render_poses, H, W, intrinsics(focal, W, H), *i_split,
+                     near=2., far=6.)
