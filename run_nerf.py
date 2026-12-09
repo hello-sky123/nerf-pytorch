@@ -547,6 +547,8 @@ def config_parser():
                         help='will take every 1/N images as LLFF test set, paper uses 8')
 
     # logging/saving options
+    parser.add_argument("--n_iters", type=int, default=200000,
+                        help='number of training iterations')
     parser.add_argument("--print_interval", type=int, default=100,
                         help='frequency of console printout and metric loggin')
     parser.add_argument("--weights_interval", type=int, default=10000,
@@ -691,7 +693,8 @@ def train():
 
     poses = torch.tensor(poses, dtype=torch.float32, device=device)
 
-    n_iters = 200000 + 1
+    # 循环区间是左闭右开，而 i 从 start + 1 开始计数，所以加一才能跑满 n_iters 步
+    n_iters = args.n_iters + 1
     print('Begin')
     print('TRAIN views are', i_train)
     print('TEST views are', i_test)
