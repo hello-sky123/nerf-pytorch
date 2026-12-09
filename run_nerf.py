@@ -516,7 +516,8 @@ def config_parser():
 
     # training options
     parser.add_argument("--pre_crop_iters", type=int, default=0,
-                        help='number of steps to train on central crops')
+                        help='number of steps to train on central crops; '
+                             'requires --no_batching, otherwise it has no effect')
     parser.add_argument("--pre_crop_frac", type=float,
                         default=.5, help='fraction of img taken for central crops')
 
@@ -675,6 +676,10 @@ def train():
     # Prepare ray batch tensor if batching random rays
     n_rand = args.n_rand
     use_batching = not args.no_batching
+    # 中心裁剪只在逐图采样那条分支里实现，批采样时给了 pre_crop_iters 也不会生效，
+    # 所以明确提示一声，免得以为裁剪已经起作用
+    if use_batching and args.pre_crop_iters > 0:
+        print('[Warning] --pre_crop_iters is ignored unless --no_batching is set')
     i_batch = 0
     rays_rgb = torch.empty(0, 3, 3, device=device)
     # 控制一批光线从哪里来，True 表示从所有训练图像中随机采样，False 表示从一张训练图像中随机采样
