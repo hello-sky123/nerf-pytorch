@@ -1,11 +1,10 @@
 import json
 import os
 
-import imageio.v2 as imageio
 import numpy as np
 
 from load_blender import resize_area
-from scene_data import SceneData
+from scene_data import SceneData, read_image
 
 
 def trans_t(t):
@@ -61,11 +60,8 @@ def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):
     i_split = [np.arange(counts[i], counts[i + 1]) for i in range(3)]
     frames = [frame for f in split_frames for frame in f]
 
-    def read_image(frame):
-        return (imageio.imread(frame['file_path']) / 255.).astype(np.float32)  # keep all 4 channels (RGBA)
-
     # 读第一张图得到分辨率，JSON 里没有记录图像尺寸
-    first_img = read_image(frames[0])
+    first_img = read_image(frames[0]['file_path'])
     H, W = first_img.shape[:2]
     # Read the split explicitly instead of relying on `meta` leaking out of the
     # loop above. 'test' is the last split, so this is the value the leaked
@@ -88,7 +84,7 @@ def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):
     # 按最终尺寸一次分配，逐张缩放后写入，避免同时持有多份全分辨率副本
     imgs = np.empty((len(frames), H, W, first_img.shape[-1]), dtype=np.float32)
     for i, frame in enumerate(frames):
-        img = first_img if i == 0 else read_image(frame)
+        img = first_img if i == 0 else read_image(frame['file_path'])
         if half_res:
             img = resize_area(img, W, H)
         imgs[i] = img

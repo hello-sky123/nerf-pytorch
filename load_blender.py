@@ -1,10 +1,9 @@
 import json
 import os
 
-import imageio.v2 as imageio
 import numpy as np
 
-from scene_data import SceneData, intrinsics
+from scene_data import SceneData, intrinsics, read_image
 
 
 def _area_weights(src, dst):
@@ -96,14 +95,12 @@ def load_blender_data(base_dir, half_res=False, test_skip=1):
     i_split = [np.arange(counts[i], counts[i + 1]) for i in range(len(splits))]
     frames = [frame for f in split_frames for frame in f]
 
-    def read_image(frame):
-        f_name = os.path.join(base_dir, frame['file_path'] + '.png')
-        img = imageio.imread(f_name).astype(np.float32)  # 读图，uint8 [H, W, 4] 转为 float32
-        img /= 255.  # keep all 4 channels (RGBA)
-        return img
+    def frame_path(frame):
+        # JSON 里的 file_path 不带扩展名，blender 的图都是 PNG
+        return os.path.join(base_dir, frame['file_path'] + '.png')
 
     # 读第一张图得到分辨率，blender 的 JSON 里没有记录图像尺寸
-    first_img = read_image(frames[0])
+    first_img = read_image(frame_path(frames[0]))
     H, W = first_img.shape[:2]
 
     # camera_angle_x 是相机的水平视场角，三个子集用的是同一台相机，取哪个子集都一样
@@ -119,7 +116,7 @@ def load_blender_data(base_dir, half_res=False, test_skip=1):
     # 按最终尺寸一次分配，逐张缩放后写入，避免同时持有多份全分辨率副本
     imgs = np.empty((len(frames), H, W, 4), dtype=np.float32)
     for i, frame in enumerate(frames):
-        img = first_img if i == 0 else read_image(frame)
+        img = first_img if i == 0 else read_image(frame_path(frame))
         if half_res:
             img = resize_area(img, W, H)
         imgs[i] = img

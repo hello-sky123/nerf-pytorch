@@ -1,8 +1,6 @@
 import os
 import numpy as np
-import imageio.v2 as imageio
-
-from scene_data import SceneData, intrinsics
+from scene_data import SceneData, intrinsics, read_image
 
 
 def load_dv_data(scene='cube', base_dir='/data/deepvoxels', test_skip=8):
@@ -93,9 +91,6 @@ def load_dv_data(scene='cube', base_dir='/data/deepvoxels', test_skip=8):
     counts = np.cumsum([0] + [len(f) for f in split_files])
     i_split = [np.arange(counts[i], counts[i + 1]) for i in range(3)]
     img_files = [f for files in split_files for f in files]
-
-    def read_image(path):
-        return (imageio.imread(path) / 255.).astype(np.float32)
 
     # 按最终尺寸一次分配，逐张写入，避免同时持有每个子集的副本和拼接后的副本
     first_img = read_image(img_files[0])

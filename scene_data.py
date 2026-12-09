@@ -1,5 +1,6 @@
 from typing import NamedTuple
 
+import imageio.v2 as imageio
 import numpy as np
 
 
@@ -19,6 +20,11 @@ class SceneData(NamedTuple):
     i_test: np.ndarray
     near: float
     far: float
+
+
+def read_image(path):
+    """读一张图，归一化到 0~1 的 float32，保留原有通道数（RGB 或 RGBA）"""
+    return (imageio.imread(path) / 255.).astype(np.float32)
 
 
 def intrinsics(focal, W, H):
