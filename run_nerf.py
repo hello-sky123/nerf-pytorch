@@ -835,10 +835,13 @@ def train():
         # Rest is logging
         if i % args.weights_interval == 0:
             path = os.path.join(base_dir, exp_name, f'{i:06d}.tar')
+            # n_importance 为 0 时没有 fine 网络，存 None；读取时同样只在有 fine 网络时才加载
+            network_fine = render_kwargs_train['network_fine']
             torch.save({
                 'global_step': global_step,
                 'network_fn_state_dict': render_kwargs_train['network_fn'].state_dict(),
-                'network_fine_state_dict': render_kwargs_train['network_fine'].state_dict(),
+                'network_fine_state_dict':
+                    None if network_fine is None else network_fine.state_dict(),
                 'optimizer_state_dict': optimizer.state_dict(),
             }, path)
             print('Saved checkpoints at', path)
