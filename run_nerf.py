@@ -1,5 +1,4 @@
 import os
-import time
 from typing import Any
 
 import configargparse
@@ -157,21 +156,27 @@ def render_path(render_poses: torch.Tensor, H, W, K, chunk, render_kwargs, gt_im
 
     rgbs = []
     disps = []
+    psnrs = []
 
-    t = time.time()
     for i, c2w in enumerate(tqdm(render_poses)):
-        print(i, time.time() - t)
-        t = time.time()
         rgb, disp, acc, _ = render(H, W, K, chunk=chunk, c2w=c2w[:3, :4], **render_kwargs)
         rgbs.append(rgb.cpu().numpy())
         disps.append(disp.cpu().numpy())
-        if i == 0:
-            print(rgb.shape, disp.shape)
+
+        # 有真值时逐帧算 PSNR；降采样渲染的分辨率与真值不同，不算
+        if gt_imgs is not None and render_factor == 0:
+            gt = gt_imgs[i]
+            gt = gt.cpu().numpy() if isinstance(gt, torch.Tensor) else np.asarray(gt)
+            psnrs.append(-10. * np.log10(np.mean(np.square(rgbs[-1] - gt))))
 
         if save_dir is not None:
             rgb8 = to8b(rgbs[-1])
             filename = os.path.join(save_dir, f'{i:03d}.png')
             imageio.imwrite(filename, rgb8)
+
+    if psnrs:
+        tqdm.write(f"[TEST] PSNR mean {np.mean(psnrs):.2f} over {len(psnrs)} views: "
+                   f"{' '.join(f'{p:.2f}' for p in psnrs)}")
 
     rgbs = np.stack(rgbs, 0)
     disps = np.stack(disps, 0)
@@ -267,7 +272,7 @@ def create_nerf(args):
     render_kwargs_test['perturb'] = False
     render_kwargs_test['raw_noise_std'] = 0.
 
-    return render_kwargs_train, render_kwargs_test, start, grad_vars, optimizer
+    return render_kwargs_train, render_kwargs_test, start, optimizer
 
 
 def raw2outputs(raw, z_vals, rays_d, raw_noise_std=0., white_bkgd=False, pytest=False):
@@ -628,7 +633,7 @@ def train():
             file.write(open(args.config, 'r').read())
 
     # Create nerf model
-    render_kwargs_train, render_kwargs_test, start, grad_vars, optimizer = create_nerf(args)
+    render_kwargs_train, render_kwargs_test, start, optimizer = create_nerf(args)
     global_step = start
 
     bds_dict = {
