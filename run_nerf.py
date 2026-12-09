@@ -523,7 +523,7 @@ def config_parser():
 
     # dataset options
     parser.add_argument("--dataset_type", type=str, default='llff',
-                        help='options: llff / blender / deepvoxels')
+                        help='options: llff / blender / LINEMOD / deepvoxels')
     parser.add_argument("--test_skip", type=int, default=8,
                         help='will load 1/N images from test/val sets, '
                              'useful for large datasets like deepvoxels')
