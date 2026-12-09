@@ -817,8 +817,11 @@ def train():
             print('Done, saving', rgbs.shape, disps.shape)
             movie_base = os.path.join(base_dir, exp_name, f'{exp_name}_spiral_{i:06d}_')
             imageio.mimwrite(movie_base + 'rgb.mp4', to8b(rgbs), fps=30, quality=8)
+            # 网络收敛到处处空密度时整段视差都是 0，再除以最大值就是 0/0
+            disp_max = np.max(disps)
             imageio.mimwrite(movie_base + 'disp.mp4',
-                             to8b(disps / np.max(disps)), fps=30, quality=8)
+                             to8b(disps / disp_max if disp_max > 0 else disps),
+                             fps=30, quality=8)
 
         if i % args.testset_interval == 0 and i > 0:
             test_save_dir = os.path.join(base_dir, exp_name, f'test_set_{i:06d}')
