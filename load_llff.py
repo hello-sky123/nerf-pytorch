@@ -355,11 +355,16 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
     H, W = int(H), int(W)
     poses = poses[:, :3, :4]
 
-    # 每隔 llff_hold 张取一张做测试集，验证集与测试集相同；llff_hold <= 0 时只留上面那一张
-    i_test = np.arange(len(images))[::llff_hold] if llff_hold > 0 else np.array([i_test])
+    # 每隔 llff_hold 张留出一张，llff_hold <= 0 时只留上面那一张
+    i_hold = np.arange(len(images))[::llff_hold] if llff_hold > 0 else np.array([i_test])
     if llff_hold > 0:
         print('Auto LLFF holdout,', llff_hold)
-    i_train = np.array([i for i in np.arange(len(images)) if i not in i_test])
+    i_train = np.array([i for i in np.arange(len(images)) if i not in i_hold])
+
+    # 留出的视图交错分给验证集和测试集，两边互不重叠：训练中反复看验证集，测试集留到最后。
+    # 训练集本来就排除了全部留出视图，所以这样分不影响训练用的数据。
+    # 只留出一张时没法再分，两者只能共用它
+    i_val, i_test = (i_hold[::2], i_hold[1::2]) if len(i_hold) > 1 else (i_hold, i_hold)
 
     # 用 NDC 时光线被压缩到 [0, 1]，近远平面是固定的；不用 NDC 才按场景的深度范围取
     print('DEFINING BOUNDS')
@@ -367,4 +372,4 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
     print('NEAR FAR', near, far)
 
     return SceneData(images, poses, render_poses, H, W, intrinsics(float(focal), W, H),
-                     i_train, i_test, i_test, near=near, far=far)
+                     i_train, i_val, i_test, near=near, far=far)

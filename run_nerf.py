@@ -144,7 +144,7 @@ def render(H, W, K, chunk=1024 * 32, rays=None, c2w=None, ndc=True,
 
 
 def render_path(render_poses: torch.Tensor, H, W, K, chunk, render_kwargs, gt_imgs=None,
-                save_dir=None, render_factor=0):
+                save_dir=None, render_factor=0, split='test'):
 
     if render_factor != 0:
         # Render downsampled for speed
@@ -153,6 +153,10 @@ def render_path(render_poses: torch.Tensor, H, W, K, chunk, render_kwargs, gt_im
         # 焦距和主点要跟着画面一起缩小，否则只是裁掉画面中心一块
         K = K.copy()
         K[:2] /= render_factor
+        if gt_imgs is not None:
+            # 渲染结果是 H/render_factor 大小，和真值对不上，没法逐像素比
+            print(f'[Warning] no PSNR with --render_factor {render_factor}: '
+                  f'the render is {H}x{W} but the ground truth is not')
 
     rgbs = []
     disps = []
@@ -163,7 +167,7 @@ def render_path(render_poses: torch.Tensor, H, W, K, chunk, render_kwargs, gt_im
         rgbs.append(rgb.cpu().numpy())
         disps.append(disp.cpu().numpy())
 
-        # 有真值时逐帧算 PSNR；降采样渲染的分辨率与真值不同，不算
+        # 有真值时逐帧算 PSNR；降采样渲染的分辨率与真值不同，不算（上面已提示过）
         if gt_imgs is not None and render_factor == 0:
             gt = gt_imgs[i]
             gt = gt.cpu().numpy() if isinstance(gt, torch.Tensor) else np.asarray(gt)
@@ -175,7 +179,7 @@ def render_path(render_poses: torch.Tensor, H, W, K, chunk, render_kwargs, gt_im
             imageio.imwrite(filename, rgb8)
 
     if psnrs:
-        tqdm.write(f"[TEST] PSNR mean {np.mean(psnrs):.2f} over {len(psnrs)} views: "
+        tqdm.write(f"[{split.upper()}] PSNR mean {np.mean(psnrs):.2f} over {len(psnrs)} views: "
                    f"{' '.join(f'{p:.2f}' for p in psnrs)}")
 
     rgbs = np.stack(rgbs, 0)
@@ -561,6 +565,14 @@ def config_parser():
                         help='frequency of weight ckpt saving')
     parser.add_argument("--testset_interval", type=int, default=50000,
                         help='frequency of test set saving')
+    parser.add_argument("--valset_interval", type=int, default=0,
+                        help='frequency of validation set rendering, 0 to never run it. '
+                             'Watch this during training and keep the test set for the end')
+    parser.add_argument("--eval_views", type=int, default=0,
+                        help='render at most this many views when evaluating a split, '
+                             'picked at an even stride; 0 renders all of them. A full split '
+                             'can take longer than the training itself (deepvoxels: 125 '
+                             'views at 512x512, around 14 s each)')
     parser.add_argument("--video_interval", type=int, default=50000,
                         help='frequency of render_poses video saving')
 
@@ -715,6 +727,23 @@ def train():
 
     poses = torch.tensor(poses, dtype=torch.float32, device=device)
 
+    def evaluate_split(split, indices, step):
+        """渲染一个划分并打印 PSNR。--eval_views 可按等间距抽取若干视图。"""
+        if len(indices) == 0:
+            print(f'[Warning] {split} split is empty, nothing to evaluate')
+            return
+        picked = indices
+        if 0 < args.eval_views < len(indices):
+            # 等间距抽取，覆盖整个划分而不是只看开头几张
+            picked = indices[np.linspace(0, len(indices) - 1, args.eval_views).astype(int)]
+        save_dir = os.path.join(base_dir, exp_name, f'{split}_set_{step:06d}')
+        os.makedirs(save_dir, exist_ok=True)
+        print(f'{split} poses shape', poses[picked].shape)
+        with torch.no_grad():
+            render_path(poses[picked], H, W, K, args.chunk, render_kwargs_test,
+                        gt_imgs=images[picked], save_dir=save_dir, split=split)
+        print(f'Saved {split} set')
+
     # 循环区间是左闭右开，而 i 从 start + 1 开始计数，所以加一才能跑满 n_iters 步
     n_iters = args.n_iters + 1
     print('Begin')
@@ -834,15 +863,11 @@ def train():
                              to8b(disps / disp_max if disp_max > 0 else disps),
                              fps=30, quality=8)
 
+        if args.valset_interval > 0 and i % args.valset_interval == 0 and i > 0:
+            evaluate_split('val', i_val, i)
+
         if i % args.testset_interval == 0 and i > 0:
-            test_save_dir = os.path.join(base_dir, exp_name, f'test_set_{i:06d}')
-            os.makedirs(test_save_dir, exist_ok=True)
-            print('test poses shape', poses[i_test].shape)
-            with torch.no_grad():
-                render_path(poses[i_test], H, W, K, args.chunk,
-                            render_kwargs_test, gt_imgs=images[i_test],
-                            save_dir=test_save_dir)
-            print('Saved test set')
+            evaluate_split('test', i_test, i)
 
         if i % args.print_interval == 0:
             tqdm.write(f"[TRAIN] Iter: {i} Loss: {loss.item()}  PSNR: {psnr.item()}")
