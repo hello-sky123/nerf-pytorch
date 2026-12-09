@@ -586,6 +586,12 @@ def train():
         torch.autograd.set_detect_anomaly(True)
 
     # Load data
+    # 只有 blender 和 LINEMOD 的加载器接 half_res，llff 用 --factor 控制分辨率，deepvoxels
+    # 则把 512x512 写死在加载器里
+    if args.half_res and args.dataset_type not in ('blender', 'LINEMOD'):
+        print(f'[Warning] --half_res is ignored for {args.dataset_type}'
+              + (' (use --factor instead)' if args.dataset_type == 'llff' else ''))
+
     if args.dataset_type == 'llff':
         scene = load_llff_data(args.data_dir, args.factor, spherify=args.spherify,
                                no_ndc=args.no_ndc, llff_hold=args.llff_hold)
@@ -613,6 +619,11 @@ def train():
             images = images[..., :3] * images[..., -1:] + (1. - images[..., -1:])
         else:
             images = images[..., :3]
+    elif args.white_bkgd:
+        # 没有 alpha 通道就没法把真值合成到白底上，但 raw2outputs 仍会把落空的光线渲染成白色，
+        # 于是渲染往白背景收敛、真值却是原本的背景色，两边对不上
+        print('[Warning] --white_bkgd renders onto white but these images have no alpha '
+              'channel to composite, so the target keeps its own background')
 
     if args.render_test:
         render_poses = np.array(poses[i_test])
