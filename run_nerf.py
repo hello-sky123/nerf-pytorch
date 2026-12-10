@@ -158,32 +158,30 @@ def render_path(render_poses: torch.Tensor, H, W, K, chunk, render_kwargs, gt_im
             print(f'[Warning] no PSNR with --render_factor {render_factor}: '
                   f'the render is {H}x{W} but the ground truth is not')
 
-    rgbs = []
-    disps = []
+    # 按最终大小一次分配，逐帧写入；先攒成列表再 np.stack 会同时持有两份全部帧
+    rgbs = np.empty((len(render_poses), H, W, 3), dtype=np.float32)
+    disps = np.empty((len(render_poses), H, W), dtype=np.float32)
     psnrs = []
 
     for i, c2w in enumerate(tqdm(render_poses)):
         rgb, disp, acc, _ = render(H, W, K, chunk=chunk, c2w=c2w[:3, :4], **render_kwargs)
-        rgbs.append(rgb.cpu().numpy())
-        disps.append(disp.cpu().numpy())
+        rgbs[i] = rgb.cpu().numpy()
+        disps[i] = disp.cpu().numpy()
 
         # 有真值时逐帧算 PSNR；降采样渲染的分辨率与真值不同，不算（上面已提示过）
         if gt_imgs is not None and render_factor == 0:
             gt = gt_imgs[i]
             gt = gt.cpu().numpy() if isinstance(gt, torch.Tensor) else np.asarray(gt)
-            psnrs.append(-10. * np.log10(np.mean(np.square(rgbs[-1] - gt))))
+            psnrs.append(-10. * np.log10(np.mean(np.square(rgbs[i] - gt))))
 
         if save_dir is not None:
-            rgb8 = to8b(rgbs[-1])
+            rgb8 = to8b(rgbs[i])
             filename = os.path.join(save_dir, f'{i:03d}.png')
             imageio.imwrite(filename, rgb8)
 
     if psnrs:
         tqdm.write(f"[{split.upper()}] PSNR mean {np.mean(psnrs):.2f} over {len(psnrs)} views: "
                    f"{' '.join(f'{p:.2f}' for p in psnrs)}")
-
-    rgbs = np.stack(rgbs, 0)
-    disps = np.stack(disps, 0)
 
     return rgbs, disps
 
@@ -627,10 +625,12 @@ def train():
     # 带 alpha 通道（blender、LINEMOD）时去掉 alpha：要么按 R = αR_f + (1−α)R_b 合成到白色背景上，
     # 要么直接丢弃
     if images.shape[-1] == 4:
+        rgb, alpha = images[..., :3], images[..., -1:]
         if args.white_bkgd:
-            images = images[..., :3] * images[..., -1:] + (1. - images[..., -1:])
-        else:
-            images = images[..., :3]
+            # 在原数组上就地合成，不另建一份 [N, H, W, 3] 的结果和乘法的中间结果
+            rgb *= alpha
+            rgb += 1. - alpha
+        images = rgb
     elif args.white_bkgd:
         # 没有 alpha 通道就没法把真值合成到白底上，但 raw2outputs 仍会把落空的光线渲染成白色，
         # 于是渲染往白背景收敛、真值却是原本的背景色，两边对不上

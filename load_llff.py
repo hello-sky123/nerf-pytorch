@@ -135,7 +135,8 @@ def _load_data(base_dir, factor=None, width=None, height=None, load_imgs=True):
     # 内存按 [N, H, W, 3] 排布，再以 [H, W, 3, N] 的视图返回，调用方 moveaxis 回来时不必复制
     imgs = np.moveaxis(np.empty((len(imgfiles), *sh[:2], 3), dtype=np.float32), 0, -1)
     for i, f in enumerate(imgfiles):
-        imgs[..., i] = imread(f)[..., :3] / 255.
+        # 直接按 float32 除进目标位置；写成 imread(f) / 255. 会先生成一份 float64 的整张图
+        np.divide(imread(f)[..., :3], 255., out=imgs[..., i], dtype=np.float32)
 
     print('Loaded image data', imgs.shape, poses[:, -1, 0])
     return poses, bds, imgs
