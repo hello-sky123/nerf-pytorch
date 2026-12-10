@@ -156,6 +156,17 @@ def get_rays(H, W, K, c2w):
     return rays_o, rays_d
 
 
+def get_rays_at(K, c2w, rows, cols):
+    """只给指定的像素算光线。rows、cols 是像素的行号和列号，形状相同的整数张量。
+    结果与 get_rays(H, W, K, c2w) 再按 [rows, cols] 取出的逐位相同，但不必先算出整张图的光线"""
+    i = cols.to(c2w.dtype)  # 列号对应 get_rays 里的 i（沿 x）
+    j = rows.to(c2w.dtype)  # 行号对应 j（沿 y）
+    dirs = torch.stack([(i - K[0][2]) / K[0][0], -(j - K[1][2]) / K[1][1], -torch.ones_like(i)], -1)
+    rays_d = torch.sum(dirs[..., None, :] * c2w[:3, :3], -1)
+    rays_o = c2w[:3, -1].expand(rays_d.shape)
+    return rays_o, rays_d
+
+
 def get_rays_np(H, W, K, c2w):
     i, j = np.meshgrid(np.arange(W, dtype=np.float32),
                        np.arange(H, dtype=np.float32), indexing='xy')  # i 沿着 x 轴变化，j 沿着 y 轴变化

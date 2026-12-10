@@ -12,8 +12,8 @@ from load_blender import load_blender_data
 from load_deepvoxels import load_dv_data
 from load_LINEMOD import load_LINEMOD_data
 from load_llff import load_llff_data
-from run_nerf_helpers import (NeRF, get_embedder, get_rays, get_rays_np, img2mse, mse2psnr,
-                              ndc_rays, sample_pdf, to8b)
+from run_nerf_helpers import (NeRF, get_embedder, get_rays, get_rays_at, get_rays_np, img2mse,
+                              mse2psnr, ndc_rays, sample_pdf, to8b)
 
 
 # current_accelerator() 只反映 PyTorch 编译时带的后端，要先用 is_available() 确认运行时可用
@@ -771,41 +771,29 @@ def train():
         else:
             # Random from one image
             img_i = rng.choice(i_train)  # 从训练集的图像中随机选择一张图像
-            target = images[img_i]
-            target = torch.tensor(target, dtype=torch.float32, device=device)
             pose = poses[img_i, :3, :4]
 
-            rays_o, rays_d = get_rays(H, W, K, pose)  # (H, W, 3), (H, W, 3)
-
             # 控制训练最初若干次迭代只从图像中心区域采样光线，之后才放开到全图（blender 合成数据的物体只占画面一小部分，周围全是空背景）
+            # 采样区域是左上角 (r0, c0)、大小 nr x nc 的矩形
             if i < args.pre_crop_iters:
                 dH = int(H // 2 * args.pre_crop_frac)
                 dW = int(W // 2 * args.pre_crop_frac)
-                coords = torch.stack(
-                    torch.meshgrid(
-                        torch.linspace(H // 2 - dH, H // 2 + dH - 1, 2 * dH, device=device),
-                        torch.linspace(W // 2 - dW, W // 2 + dW - 1, 2 * dW, device=device),
-                        indexing='ij'
-                    ), -1)
+                r0, c0, nr, nc = H // 2 - dH, W // 2 - dW, 2 * dH, 2 * dW
                 if i == start:
                     print(f"[Config] Center cropping of size {2 * dH} x {2 * dW} "
                           f"is enabled until iter {args.pre_crop_iters}")
             else:
-                coords = torch.stack(
-                    torch.meshgrid(torch.linspace(0, H - 1, H, device=device),
-                                   torch.linspace(0, W - 1, W, device=device),
-                                   indexing='ij'), -1)  # (H, W, 2)
+                r0, c0, nr, nc = 0, 0, H, W
 
-            coords = torch.reshape(coords, [-1, 2])  # (H * W, 2)
-            # 随机选择 n_rand 个像素点的坐标（不可重复选择）
-            select_indices = rng.choice(
-                coords.shape[0], size=n_rand, replace=False)  # (n_rand,)
-            # coords 是 float32 类型的，需要转换为 long 类型才能作为索引使用
-            select_coords = coords[select_indices].long()  # (n_rand, 2)
-            rays_o = rays_o[select_coords[:, 0], select_coords[:, 1]]  # (n_rand, 3)
-            rays_d = rays_d[select_coords[:, 0], select_coords[:, 1]]  # (n_rand, 3)
+            # 在区域里不重复地抽 n_rand 个像素，按行优先的编号换算成行号和列号。
+            # 只给这些像素算光线、取真值，不必先算出整张图的光线再从中挑
+            select = rng.choice(nr * nc, size=n_rand, replace=False)  # (n_rand,)
+            rows, cols = r0 + select // nc, c0 + select % nc
+            target_s = torch.as_tensor(images[img_i][rows, cols], dtype=torch.float32,
+                                       device=device)  # (n_rand, 3)
+            rays_o, rays_d = get_rays_at(K, pose, torch.as_tensor(rows, device=device),
+                                         torch.as_tensor(cols, device=device))  # (n_rand, 3)
             batch_rays = torch.stack([rays_o, rays_d], 0)
-            target_s = target[select_coords[:, 0], select_coords[:, 1]]  # (n_rand, 3)
 
         # ----- Core optimization loop -----
         rgb, disp, acc, extras = render(H, W, K, chunk=args.chunk, rays=batch_rays,
