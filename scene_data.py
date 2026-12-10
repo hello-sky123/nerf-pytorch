@@ -24,7 +24,8 @@ class SceneData(NamedTuple):
 
 def read_image(path):
     """读一张图，归一化到 0~1 的 float32，保留原有通道数（RGB 或 RGBA）"""
-    return (imageio.imread(path) / 255.).astype(np.float32)
+    # 直接按 float32 做除法，只分配结果这一份；先 astype 再除会多一份同样大小的中间数组
+    return np.divide(imageio.imread(path), 255., dtype=np.float32)
 
 
 def intrinsics(focal, W, H):
