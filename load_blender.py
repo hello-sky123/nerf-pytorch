@@ -7,13 +7,22 @@ from scene_data import SceneData, intrinsics, read_image
 
 
 def _area_weights(src, dst):
-    """缩小一个轴时每个输出像素的面积权重，[dst, src]。
-    输出像素 i 覆盖输入坐标 [i * src / dst, (i + 1) * src / dst)，权重是它与各输入像素的重叠长度"""
-    edges = np.arange(dst + 1) * (src / dst)  # 输出像素边界在输入坐标系里的位置
-    idx = np.arange(src)
-    overlap = np.minimum(edges[1:, None], idx + 1) - np.maximum(edges[:-1, None], idx)
-    w = np.clip(overlap, 0., None)
-    return (w / w.sum(1, keepdims=True)).astype(np.float32)
+    """缩小一个轴时的面积权重矩阵，[dst, src]，float32。
+    输出像素 i 覆盖输入坐标 [i * src / dst, (i + 1) * src / dst)，输入像素 j 覆盖 [j, j + 1)。
+    w[i, j] 是两者的重叠长度占输出像素宽度 src / dst 的比例，每行之和为 1"""
+    edges = np.arange(dst + 1) * (src / dst)  # 输出像素的边界在输入坐标系里的位置
+    idx = np.arange(src)  # 输入像素的左边界，右边界是 idx + 1
+    # 重叠长度 = 两个右边界的较小者 - 两个左边界的较大者。edges[1:, None] 是 [dst, 1] 的列，
+    # 与 [src] 广播成 [dst, src]。原地相减、裁剪，不另建中间数组
+    w = np.minimum(edges[1:, None], idx + 1)
+    w -= np.maximum(edges[:-1, None], idx)
+    # 不相交时上式 < 0，恰好相邻时等于 0，都裁成 0
+    np.clip(w, 0., None, out=w)
+    # 每行（每个输出像素）沿输入像素求和，结果就是 src / dst。除以它让每行权重和为 1，
+    # 缩小后亮度不变。商直接写进 float32，不先生成 float64 的商再转换
+    out = np.empty(w.shape, dtype=np.float32)
+    np.divide(w, w.sum(axis=1, keepdims=True), out=out, casting='same_kind')
+    return out
 
 
 def resize_area(img, W, H):
