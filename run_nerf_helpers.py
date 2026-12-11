@@ -16,34 +16,55 @@ to8b = lambda x: (255 * np.clip(x, 0, 1)).astype(np.uint8)
 
 # Positional encoding (section 5.1)
 class Embedder:
+    """NeRF 的位置编码：把 [..., input_dims] 的输入映射成 [..., out_dim] 的正余弦特征。
+
+    构造时按配置生成一列函数 embed_fns，embed() 把它们依次作用在输入上，再沿最后一维拼接。
+    每个函数都输出 input_dims 维，所以 out_dim = input_dims * len(embed_fns)。
+    get_embedder 的默认配置下有 1 + 10 * 2 = 21 个函数，位置编码输出 63 维。
+
+    配置项（通过关键字参数传入）：
+      include_input: 为 True 时第一个函数原样返回输入
+      input_dims:    输入最后一维的大小，位置和视角方向都是 3
+      max_freq_log2: 最高频率的 log2
+      num_freqs:     频率个数 L
+      log_sampling:  True 时频率取 2^0, 2^1, ..., 2^max_freq_log2；False 时在 1 到 2^max_freq_log2
+                     之间线性均匀取
+      periodic_fns:  每个频率依次使用的周期函数，通常是 [torch.sin, torch.cos]
+    """
+
     def __init__(self, **kwargs):
         self.out_dim = None
         self.embed_fns = None
         self.kwargs = kwargs
         self.create_embedding_fn()
 
-    # 把一对（周期函数，频率）各自绑进一个闭包，使其不共享循环变量
+    # 返回 x -> p_fn(x * freq)。若在循环里直接写 lambda x: p_fn(x * freq)，所有 lambda 引用同一对
+    # 循环变量，调用时才取值，结果全都变成最后一个频率的 cos。经这个函数传参后，每个 lambda 绑定的是
+    # 本轮的 p_fn 和 freq
     @staticmethod
     def make_band_fn(p_fn, freq):
         return lambda x: p_fn(x * freq)
 
-    # 预先生成一堆处理函数
+    # 按配置生成 embed_fns 并算出 out_dim。函数顺序决定输出通道顺序：
+    # [x, sin(f0 x), cos(f0 x), sin(f1 x), cos(f1 x), ...]，已训练权重依赖这个顺序
     def create_embedding_fn(self):
         embed_fns = []
         d = self.kwargs['input_dims']
         out_dim = 0
         if self.kwargs['include_input']:
-            embed_fns.append(lambda x: x)  # 加入一个“原样输出”函数
+            embed_fns.append(lambda x: x)  # 原样输出输入
             out_dim += d
 
         max_freq = self.kwargs['max_freq_log2']
         N_freqs = self.kwargs['num_freqs']
 
+        # tolist() 把频率转成 Python float，x * freq 就是张量乘标量，不会混入另一个设备上的张量
         if self.kwargs['log_sampling']:
             freq_bands = (2. ** torch.linspace(0., max_freq, steps=N_freqs)).tolist()
         else:
             freq_bands = torch.linspace(2. ** 0., 2. ** max_freq, steps=N_freqs).tolist()
 
+        # 外层是频率、内层是周期函数，所以同一频率的 sin 和 cos 相邻
         for freq in freq_bands:
             for p_fn in self.kwargs['periodic_fns']:
                 embed_fns.append(self.make_band_fn(p_fn, freq))
@@ -52,11 +73,12 @@ class Embedder:
         self.embed_fns = embed_fns
         self.out_dim = out_dim
 
+    # inputs: [..., input_dims]，返回 [..., out_dim]，前面的维度保持不变
     def embed(self, inputs):
         return torch.cat([fn(inputs) for fn in self.embed_fns], -1)
 
 
-# 获取位置编码。返回编码函数和编码后的维度 3 + 3 * 2 * multi_res（位置默认 63，方向默认 27），
+# 返回编码函数和编码后的维度 3 + 3 * 2 * multi_res（位置默认 63，方向默认 27），
 # 输出排列为 [x, sin(x), cos(x), sin(2x), cos(2x), ..., sin(2^(L-1) x), cos(2^(L-1) x)]
 def get_embedder(multi_res, embed_type=0):
     # 编码类型，-1 表示不编码，直接返回原始输入；其他值都用下面的正余弦编码
