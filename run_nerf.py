@@ -620,7 +620,9 @@ def train():
     i_train, i_val, i_test = scene.i_train, scene.i_val, scene.i_test
     near, far = scene.near, scene.far
     print(f'Loaded {args.dataset_type}', images.shape, render_poses.shape, (H, W), args.data_dir)
-    print('K', K.tolist(), 'near', near, 'far', far)
+    # 各加载器的 K 都是 [[fx, 0, cx], [0, fy, cy], [0, 0, 1]]，只打印这四个有用的数
+    print(f'K: fx = {K[0, 0]:.2f}, fy = {K[1, 1]:.2f}, cx = {K[0, 2]:.2f}, cy = {K[1, 2]:.2f}; '
+          f'near = {near:.4g}, far = {far:.4g}')
 
     # 带 alpha 通道（blender、LINEMOD）时去掉 alpha：要么按 R = αR_f + (1−α)R_b 合成到白色背景上，
     # 要么直接丢弃
