@@ -501,9 +501,11 @@ def config_parser():
     parser.add_argument("--embed_type", type=int, default=0,
                         help='set 0 for default positional encoding, -1 for none')
     parser.add_argument("--multi_res", type=int, default=10,
-                        help='log2 of max freq for positional encoding (3D location)')
+                        help='number of frequencies L for positional encoding of the 3D location; '
+                             'the highest frequency is 2^(L-1)')
     parser.add_argument("--multi_res_views", type=int, default=4,
-                        help='log2 of max freq for positional encoding (2D direction)')
+                        help='number of frequencies L for positional encoding of the 3D view '
+                             'direction; the highest frequency is 2^(L-1)')
     parser.add_argument("--raw_noise_std", type=float, default=0.,
                         help='std dev of noise added to regularize sigma_a output, '
                              '1e0 recommended')

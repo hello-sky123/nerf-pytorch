@@ -56,25 +56,26 @@ class Embedder:
         return torch.cat([fn(inputs) for fn in self.embed_fns], -1)
 
 
-# 获取位置编码
-def get_embedder(multi_res, i=0):
-    if i == -1:
+# 获取位置编码。返回编码函数和编码后的维度 3 + 3 * 2 * multi_res（位置默认 63，方向默认 27），
+# 输出排列为 [x, sin(x), cos(x), sin(2x), cos(2x), ..., sin(2^(L-1) x), cos(2^(L-1) x)]
+def get_embedder(multi_res, embed_type=0):
+    # 编码类型，-1 表示不编码，直接返回原始输入；其他值都用下面的正余弦编码
+    if embed_type == -1:
         return nn.Identity(), 3
 
     # 映射器配置
     embed_kwargs = {
         'include_input': True,                   # 编码后的向量里是否保留原始的 x, y, z
-        'input_dims': 3,                         # 输入维度
-        'max_freq_log2': multi_res - 1,          # 最高频率的对数
-        'num_freqs': multi_res,                  # 一共要生成多少个频率频段（L 个）
-        'log_sampling': True,                    # 频率增长是否是对数增长
-        'periodic_fns': [torch.sin, torch.cos],  # 频率函数列表
+        'input_dims': 3,                         # 输入维度（位置和视角方向都是 3 维）
+        'max_freq_log2': multi_res - 1,          # 最高频率的 log2，最高频率为 2^(L-1)
+        'num_freqs': multi_res,                  # 频率个数，即论文里的 L
+        'log_sampling': True,                    # True：频率取 1, 2, 4, ..., 2^(L-1)，在对数尺度上均匀；
+                                                 # False：在 1 到 2^(L-1) 之间线性均匀取
+        'periodic_fns': [torch.sin, torch.cos],  # 每个频率依次用的周期函数
     }
 
     embedder_obj = Embedder(**embed_kwargs)
-    # 把刚刚实例化的 embedder_obj 包装了起来，以后只要调用 embed(坐标)，它就会自动去调用里面的 .embed() 方法进行高维映射
-    embed = lambda x, eo=embedder_obj: eo.embed(x)
-    return embed, embedder_obj.out_dim
+    return embedder_obj.embed, embedder_obj.out_dim
 
 
 # Model
