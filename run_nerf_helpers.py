@@ -102,10 +102,19 @@ def get_embedder(multi_res, embed_type=0):
 
 # Model
 class NeRF(nn.Module):
+    """NeRF 的 MLP：把编码后的位置（和视角方向）映射为颜色和体密度。
+
+    输入 x 的形状为 [N, input_ch + input_ch_views]，前 input_ch 维是位置编码，
+    后 input_ch_views 维是方向编码。输出形状为 [N, 4]（不用视角时为 [N, output_ch]），
+    依次为 (r, g, b, σ)，都是激活前的原始值，sigmoid 和 relu 在 raw2outputs 里施加。
+
+    D 层宽度为 W 的线性层处理位置，第 i 层（i 属于 skips）之后把位置编码拼接回来。
+    use_view_dirs=True 时，σ 只由位置决定，颜色还取决于视角方向；
+    否则 output_linear 直接从位置特征输出 output_ch 个值。
+    """
+
     def __init__(self, D=8, W=256, input_ch=3, input_ch_views=0, output_ch=4, skips=None,
                  use_view_dirs=False):
-        """
-        """
         if use_view_dirs != (input_ch_views > 0):
             raise ValueError(f'use_view_dirs={use_view_dirs} needs input_ch_views '
                              f'{"> 0" if use_view_dirs else "= 0"}, got {input_ch_views}')
@@ -131,9 +140,9 @@ class NeRF(nn.Module):
         if use_view_dirs:
             # 与视角相关的颜色预测
             self.views_linears = nn.ModuleList([nn.Linear(W + input_ch_views, W // 2)])
-            self.feature_linear = nn.Linear(W, W)              # 提取最终的空间几何特征
-            self.alpha_linear = nn.Linear(W, 1)     # 输出体密度（σ）
-            self.rgb_linear = nn.Linear(W // 2, 3)  # 输出颜色（RGB）
+            self.feature_linear = nn.Linear(W, W)   # 无激活，把位置特征映射为颜色分支的输入
+            self.alpha_linear = nn.Linear(W, 1)     # 输出体密度 σ（激活前）
+            self.rgb_linear = nn.Linear(W // 2, 3)  # 输出颜色 RGB（激活前）
         else:
             self.output_linear = nn.Linear(W, output_ch)
 
@@ -147,14 +156,14 @@ class NeRF(nn.Module):
                 h = torch.cat([input_pts, h], dim=-1)
 
         if self.use_view_dirs:
-            alpha = self.alpha_linear(h)          # 输出体密度
-            feature = self.feature_linear(h)      # 提取特征向量
+            alpha = self.alpha_linear(h)          # 体密度只取决于位置
+            feature = self.feature_linear(h)      # 颜色分支的位置特征
             h = torch.cat([feature, input_views], dim=-1)  # 注入视角信息
 
             for layer in self.views_linears:
                 h = F.relu(layer(h))
 
-            rgb = self.rgb_linear(h)  # 输出颜色
+            rgb = self.rgb_linear(h)  # 颜色取决于位置和视角
             outputs = torch.cat([rgb, alpha], dim=-1)
         else:
             outputs = self.output_linear(h)
