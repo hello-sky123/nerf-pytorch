@@ -1,4 +1,5 @@
 import os
+from functools import partial
 from typing import Any
 
 import configargparse
@@ -187,7 +188,15 @@ def render_path(render_poses: torch.Tensor, H, W, K, chunk, render_kwargs, gt_im
 
 
 def create_nerf(args):
-    """Instantiate NeRF's MLP model.
+    """Build the encoders, the coarse and fine NeRF models and their optimizer, and reload the
+    latest checkpoint unless --no_reload.
+
+    Returns:
+      render_kwargs_train, render_kwargs_test: keyword arguments for render(). They share the
+        same model objects; the test copy turns off perturb and raw_noise_std. near and far are
+        not set here, the caller adds them once the data is loaded.
+      start: the global step to resume from, 0 when nothing is reloaded.
+      optimizer: Adam over the parameters of both models.
     """
     # 空间坐标位置编码函数和编码后的维度
     embed_fn, input_ch = get_embedder(args.multi_res, args.embed_type)
@@ -198,32 +207,28 @@ def create_nerf(args):
     if args.use_view_dirs:
         embed_dirs_fn, input_ch_views = get_embedder(args.multi_res_views, args.embed_type)
 
-    # 跳层连接
-    skips = [4]
-    model = NeRF(D=args.net_depth, W=args.net_width,
-                 input_ch=input_ch, skips=skips,
+    model = NeRF(D=args.net_depth, W=args.net_width, input_ch=input_ch,
                  input_ch_views=input_ch_views, use_view_dirs=args.use_view_dirs).to(device)
     # 把神经网络内部所有需要被训练的参数（也就是权重和偏置）全部提取出来，打包成一个列表，准备交给“优化器”去更新
     grad_vars = list(model.parameters())
 
     model_fine = None
     if args.n_importance > 0:
-        model_fine = NeRF(D=args.net_depth_fine, W=args.net_width_fine,
-                          input_ch=input_ch, skips=skips,
+        model_fine = NeRF(D=args.net_depth_fine, W=args.net_width_fine, input_ch=input_ch,
                           input_ch_views=input_ch_views, use_view_dirs=args.use_view_dirs).to(device)
         grad_vars += list(model_fine.parameters())
 
-    # 使用 lambda 函数预先绑定参数 embed_fn、embed_dirs_fn 和 net_chunk，方便后续调用
-    network_query_fn = lambda inputs, view_dirs, network_fn: run_network(
-        inputs, view_dirs, network_fn,
-        embed_fn=embed_fn, embed_dirs_fn=embed_dirs_fn, net_chunk=args.net_chunk)
+    # 用 partial 预先绑定 embed_fn、embed_dirs_fn 和 net_chunk，
+    # 之后调用 network_query_fn(inputs, view_dirs, network_fn) 即可
+    network_query_fn = partial(run_network, embed_fn=embed_fn, embed_dirs_fn=embed_dirs_fn,
+                               net_chunk=args.net_chunk)
 
     # Create optimizer
     optimizer = torch.optim.Adam(params=grad_vars, lr=args.learning_rate, betas=(0.9, 0.999))
 
     start = 0
-    base_dir: str = args.base_dir
-    exp_name: str = args.exp_name
+    base_dir = args.base_dir
+    exp_name = args.exp_name
 
     ##########################
 
@@ -238,7 +243,9 @@ def create_nerf(args):
     if len(ckpt_paths) > 0 and not args.no_reload:
         ckpt_path = ckpt_paths[-1]  # 最新的权重
         print('Reloading from', ckpt_path)
-        ckpt = torch.load(ckpt_path, weights_only=True)  # 加载 torch.save 保存的字典（序列化的模型相关参数）
+        # torch.save 保存的字典，包含步数、优化器状态和两个网络的权重。
+        # map_location 把张量放到当前设备，GPU 上保存的 checkpoint 也能在只有 CPU 的机器上加载
+        ckpt = torch.load(ckpt_path, weights_only=True, map_location=device)
 
         start = ckpt['global_step']
         optimizer.load_state_dict(ckpt['optimizer_state_dict'])
@@ -250,7 +257,7 @@ def create_nerf(args):
 
     ##########################
 
-    # 训练时的前向传播过程就是体渲染，将渲染过程中不变的参数（如网络结构、采样点数、是否使用视角方向等）打包成字典，方便后续调用
+    # 训练时的前向传播过程就是体渲染，将渲染过程中不变的参数（如网络对象、采样点数、是否使用视角方向等）打包成字典，方便后续调用
     render_kwargs_train: dict[str, Any] = {
         'network_query_fn': network_query_fn,
         'perturb': args.perturb,
@@ -270,9 +277,8 @@ def create_nerf(args):
         render_kwargs_train['ndc'] = False
         render_kwargs_train['lin_disp'] = args.lin_disp
 
-    render_kwargs_test = {k: render_kwargs_train[k] for k in render_kwargs_train}
-    render_kwargs_test['perturb'] = False
-    render_kwargs_test['raw_noise_std'] = 0.
+    # 浅复制，测试时与训练共用同一组网络对象，只关闭随机扰动和密度噪声
+    render_kwargs_test = {**render_kwargs_train, 'perturb': False, 'raw_noise_std': 0.}
 
     return render_kwargs_train, render_kwargs_test, start, optimizer
 
