@@ -122,10 +122,9 @@ class NeRF(nn.Module):
             + [nn.Linear(W, W) if i not in self.skips else nn.Linear(input_ch + W, W)
                for i in range(D - 1)])
 
-        # 与视角相关的颜色预测
-        self.views_linears = nn.ModuleList([nn.Linear(W + input_ch_views, W // 2)])
-
         if use_view_dirs:
+            # 与视角相关的颜色预测
+            self.views_linears = nn.ModuleList([nn.Linear(W + input_ch_views, W // 2)])
             self.feature_linear = nn.Linear(W, W)              # 提取最终的空间几何特征
             self.alpha_linear = nn.Linear(W, 1)     # 输出体密度（σ）
             self.rgb_linear = nn.Linear(W // 2, 3)  # 输出颜色（RGB）
