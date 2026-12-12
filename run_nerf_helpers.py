@@ -141,9 +141,8 @@ class NeRF(nn.Module):
         # 沿着最后一个维度切分成两块，两块大小由列表指定
         input_pts, input_views = torch.split(x, [self.input_ch, self.input_ch_views], dim=-1)
         h = input_pts
-        for i, l in enumerate(self.pts_linears):
-            h = self.pts_linears[i](h)  # 通过线性层
-            h = F.relu(h)               # 通过 ReLU 激活函数
+        for i, layer in enumerate(self.pts_linears):
+            h = F.relu(layer(h))        # 线性层 + ReLU 激活
             if i in self.skips:         # 跳跃连接层
                 h = torch.cat([input_pts, h], dim=-1)
 
@@ -152,9 +151,8 @@ class NeRF(nn.Module):
             feature = self.feature_linear(h)      # 提取特征向量
             h = torch.cat([feature, input_views], dim=-1)  # 注入视角信息
 
-            for i, l in enumerate(self.views_linears):
-                h = self.views_linears[i](h)
-                h = F.relu(h)
+            for layer in self.views_linears:
+                h = F.relu(layer(h))
 
             rgb = self.rgb_linear(h)  # 输出颜色
             outputs = torch.cat([rgb, alpha], dim=-1)
