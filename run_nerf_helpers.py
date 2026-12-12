@@ -129,9 +129,10 @@ class NeRF(nn.Module):
             raise ValueError(f'skips must lie in [0, {D - 2}] for D={D}, got {self.skips}')
         self.use_view_dirs = use_view_dirs
 
-        # nn.ModuleList 专门装网络层的容器，nn.Linear 全连接层（线性变换层）
-        # 只用普通的 MLP，网络在经过多层传播后，很容易“遗忘”最初输入的精确 3D 坐标位置信息（高频细节丢失）
-        # 为了解决这个问题，NeRF 论文提出：在网络中间层，把原始的位置编码特征重新拼接进来
+        # nn.ModuleList 把各层注册为子模块，.parameters()、.to(device) 和 state_dict() 才能找到它们，
+        # 普通 Python 列表做不到。nn.Linear 是全连接层（线性变换层）
+        # 沿用 DeepSDF 的结构：第 5 层（下标 4）的输出与位置编码拼接后作为第 6 层的输入，
+        # 让深层也能直接看到输入坐标
         self.pts_linears = nn.ModuleList(
             [nn.Linear(input_ch, W)]
             + [nn.Linear(W, W) if i not in self.skips else nn.Linear(input_ch + W, W)
@@ -140,6 +141,7 @@ class NeRF(nn.Module):
         if use_view_dirs:
             # 与视角相关的颜色预测
             self.views_linears = nn.ModuleList([nn.Linear(W + input_ch_views, W // 2)])
+
             self.feature_linear = nn.Linear(W, W)   # 无激活，把位置特征映射为颜色分支的输入
             self.alpha_linear = nn.Linear(W, 1)     # 输出体密度 σ（激活前）
             self.rgb_linear = nn.Linear(W // 2, 3)  # 输出颜色 RGB（激活前）
@@ -152,7 +154,7 @@ class NeRF(nn.Module):
         h = input_pts
         for i, layer in enumerate(self.pts_linears):
             h = F.relu(layer(h))        # 线性层 + ReLU 激活
-            if i in self.skips:         # 跳跃连接层
+            if i in self.skips:         # 跳跃连接：拼回位置编码，作为下一层的输入
                 h = torch.cat([input_pts, h], dim=-1)
 
         if self.use_view_dirs:
