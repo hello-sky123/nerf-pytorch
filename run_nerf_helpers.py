@@ -102,10 +102,13 @@ def get_embedder(multi_res, embed_type=0):
 
 # Model
 class NeRF(nn.Module):
-    def __init__(self, D=8, W=256, input_ch=3, input_ch_views=3, output_ch=4, skips=None,
+    def __init__(self, D=8, W=256, input_ch=3, input_ch_views=0, output_ch=4, skips=None,
                  use_view_dirs=False):
         """
         """
+        if use_view_dirs != (input_ch_views > 0):
+            raise ValueError(f'use_view_dirs={use_view_dirs} needs input_ch_views '
+                             f'{"> 0" if use_view_dirs else "= 0"}, got {input_ch_views}')
         super().__init__()  # 调用父类的初始化方法
         self.D = D
         self.W = W
