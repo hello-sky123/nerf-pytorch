@@ -115,6 +115,9 @@ class NeRF(nn.Module):
         self.input_ch = input_ch
         self.input_ch_views = input_ch_views
         self.skips = [4] if skips is None else skips
+        # 第 i 层之后拼接，加宽的是第 i+1 层，所以 i 必须小于 D-1
+        if not all(0 <= s < D - 1 for s in self.skips):
+            raise ValueError(f'skips must lie in [0, {D - 2}] for D={D}, got {self.skips}')
         self.use_view_dirs = use_view_dirs
 
         # nn.ModuleList 专门装网络层的容器，nn.Linear 全连接层（线性变换层）
