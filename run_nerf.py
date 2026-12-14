@@ -298,7 +298,7 @@ def raw2outputs(raw, z_vals, rays_d, raw_noise_std=0., white_bkgd=False):
         white_bkgd: bool. If True, composite the light no sample absorbed onto white.
     Returns:
         rgb_map: [num_rays, 3]. Estimated RGB color of a ray.
-        disp_map: [num_rays]. Disparity map. Inverse of depth map.
+        disp_map: [num_rays]. Disparity map, 1 / (depth_map / acc_map); 0 for empty rays.
         acc_map: [num_rays]. Sum of weights along each ray.
         weights: [num_rays, num_samples]. Weights assigned to each sampled color.
         depth_map: [num_rays]. Estimated distance to object.
@@ -317,13 +317,17 @@ def raw2outputs(raw, z_vals, rays_d, raw_noise_std=0., white_bkgd=False):
 
     # 体密度 --> 不透明度 α 的转换，relu 保证密度不为负
     alpha = 1. - torch.exp(-F.relu(raw[..., 3] + noise) * dists)  # [N_rays, n_samples]
+    # 计算每个采样点对像素颜色的贡献（权重）
     weights = alpha * \
         torch.cumprod(torch.cat([torch.ones_like(alpha[..., :1]),
-                      1. - alpha + 1e-10], dim=-1), dim=-1)[..., :-1]
+                      1. - alpha], dim=-1), dim=-1)[..., :-1]
     rgb_map = torch.sum(weights[..., None] * rgb, dim=-2)  # [N_rays, 3]
 
+    # 和 rgb_map 一样按权重加权，只是把颜色换成深度。没有除以 acc_map，光线没被完全挡住时会偏小
     depth_map = torch.sum(weights * z_vals, dim=-1)
+    # 光线被吸收的总比例，在 [0, 1] 之间：打到物体上接近 1，背景接近 0。1 - acc_map 是穿出采样范围的光
     acc_map = torch.sum(weights, dim=-1)
+    # 视差是归一化平均深度 depth_map / acc_map 的倒数
     disp_map = 1. / torch.clamp(depth_map / acc_map, min=1e-10)
     # 完全落空的光线权重全为 0，depth / acc 是 0/0 = nan。一个 nan 就会让后面的
     # disps / np.max(disps) 把整段视差视频变成 nan，所以把它当作无穷远，视差取 0
