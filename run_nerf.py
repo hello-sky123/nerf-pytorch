@@ -288,10 +288,14 @@ def create_nerf(args):
 
 def raw2outputs(raw, z_vals, rays_d, raw_noise_std=0., white_bkgd=False):
     """Transforms model's predictions to semantically meaningful values.
+       体渲染的积分步骤
     Args:
         raw: [num_rays, num_samples along ray, 4]. Prediction from model.
-        z_vals: [num_rays, num_samples along ray]. Integration time.
-        rays_d: [num_rays, 3]. Direction of each ray.
+        z_vals: [num_rays, num_samples along ray]. Depth of each sample along the camera axis.
+        rays_d: [num_rays, 3]. Direction of each ray, not normalised.
+        raw_noise_std: float. Std of the Gaussian noise added to the raw density before
+          activation; 0 turns it off.
+        white_bkgd: bool. If True, composite the light no sample absorbed onto white.
     Returns:
         rgb_map: [num_rays, 3]. Estimated RGB color of a ray.
         disp_map: [num_rays]. Disparity map. Inverse of depth map.
@@ -299,11 +303,10 @@ def raw2outputs(raw, z_vals, rays_d, raw_noise_std=0., white_bkgd=False):
         weights: [num_rays, num_samples]. Weights assigned to each sampled color.
         depth_map: [num_rays]. Estimated distance to object.
     """
-    raw2alpha = lambda raw, dists, act_fn=F.relu: 1. - torch.exp(-act_fn(raw) * dists)
-
+    # 采样点间距
     dists = z_vals[..., 1:] - z_vals[..., :-1]
     dists = torch.cat([dists, torch.tensor([1e10], dtype=dists.dtype, device=dists.device).expand(
-        dists[..., :1].shape)], -1)  # [N_rays, n_samples]
+        dists[..., :1].shape)], dim=-1)  # [N_rays, n_samples]
 
     dists = dists * torch.norm(rays_d[..., None, :], dim=-1)
 
@@ -312,16 +315,16 @@ def raw2outputs(raw, z_vals, rays_d, raw_noise_std=0., white_bkgd=False):
     if raw_noise_std > 0.:
         noise = torch.randn_like(raw[..., 3]) * raw_noise_std
 
-    alpha = raw2alpha(raw[..., 3] + noise, dists)  # [N_rays, n_samples]
-    # weights = alpha * tf.math.cumprod(1.-alpha + 1e-10, -1, exclusive=True)
+    # 体密度 --> 不透明度 α 的转换，relu 保证密度不为负
+    alpha = 1. - torch.exp(-F.relu(raw[..., 3] + noise) * dists)  # [N_rays, n_samples]
     weights = alpha * \
         torch.cumprod(torch.cat([torch.ones_like(alpha[..., :1]),
-                      1. - alpha + 1e-10], -1), -1)[..., :-1]
-    rgb_map = torch.sum(weights[..., None] * rgb, -2)  # [N_rays, 3]
+                      1. - alpha + 1e-10], dim=-1), dim=-1)[..., :-1]
+    rgb_map = torch.sum(weights[..., None] * rgb, dim=-2)  # [N_rays, 3]
 
-    depth_map = torch.sum(weights * z_vals, -1)
-    acc_map = torch.sum(weights, -1)
-    disp_map = 1. / torch.max(1e-10 * torch.ones_like(depth_map), depth_map / acc_map)
+    depth_map = torch.sum(weights * z_vals, dim=-1)
+    acc_map = torch.sum(weights, dim=-1)
+    disp_map = 1. / torch.clamp(depth_map / acc_map, min=1e-10)
     # 完全落空的光线权重全为 0，depth / acc 是 0/0 = nan。一个 nan 就会让后面的
     # disps / np.max(disps) 把整段视差视频变成 nan，所以把它当作无穷远，视差取 0
     disp_map = torch.nan_to_num(disp_map, nan=0.)
@@ -381,6 +384,7 @@ def render_rays(ray_batch,
     bounds = torch.reshape(ray_batch[..., 6:8], [-1, 1, 2])
     near, far = bounds[..., 0], bounds[..., 1]  # [N_rays, 1] each
 
+    # 在 [n, f] 均匀划分深度
     t_vals = torch.linspace(0., 1., steps=n_samples, device=ray_batch.device)
     if not lin_disp:
         z_vals = near * (1. - t_vals) + far * t_vals
@@ -389,11 +393,12 @@ def render_rays(ray_batch,
 
     z_vals = z_vals.expand([N_rays, n_samples])
 
+    # 分层随机扰动
     if perturb > 0.:
         # get intervals between samples
         mids = 0.5 * (z_vals[..., 1:] + z_vals[..., :-1])
-        upper = torch.cat([mids, z_vals[..., -1:]], -1)
-        lower = torch.cat([z_vals[..., :1], mids], -1)
+        upper = torch.cat([mids, z_vals[..., -1:]], dim=-1)
+        lower = torch.cat([z_vals[..., :1], mids], dim=-1)
         # stratified samples in those intervals
         t_rand = torch.rand_like(z_vals)
         z_vals = lower + (upper - lower) * t_rand
@@ -401,8 +406,9 @@ def render_rays(ray_batch,
     pts = rays_o[..., None, :] + rays_d[..., None, :] * \
         z_vals[..., :, None]  # [N_rays, n_samples, 3]
 
+    # 对点做位置编码和方向编码，送入 coarse 网络预测颜色和密度
     raw = network_query_fn(pts, view_dirs, network_fn)
-    rgb_map, disp_map, acc_map, weights, depth_map = raw2outputs(
+    rgb_map, disp_map, acc_map, weights, _ = raw2outputs(
         raw, z_vals, rays_d, raw_noise_std, white_bkgd)
 
     ret: dict[str, torch.Tensor] = {}
@@ -422,7 +428,7 @@ def render_rays(ray_batch,
         run_fn = network_fn if network_fine is None else network_fine
         raw = network_query_fn(pts, view_dirs, run_fn)
 
-        rgb_map, disp_map, acc_map, weights, depth_map = raw2outputs(
+        rgb_map, disp_map, acc_map, weights, _ = raw2outputs(
             raw, z_vals, rays_d, raw_noise_std, white_bkgd)
 
     ret['rgb_map'] = rgb_map
