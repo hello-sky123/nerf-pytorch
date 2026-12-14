@@ -674,7 +674,7 @@ def train():
         'near': near,
         'far': far,
     }
-    render_kwargs_train.update(bds_dict)  # 原地修改字典，覆盖/新增键值对
+    render_kwargs_train.update(bds_dict)
     render_kwargs_test.update(bds_dict)
 
     # Move testing data to GPU
@@ -796,14 +796,15 @@ def train():
                 r0, c0, nr, nc = 0, 0, H, W
 
             # 在区域里不重复地抽 n_rand 个像素，按行优先的编号换算成行号和列号。
-            # 只给这些像素算光线、取真值，不必先算出整张图的光线再从中挑
+            # 只给这些像素算光线、取真值，不必先算出整张图的光线再从中挑（select 是一个索引数组）
             select = rng.choice(nr * nc, size=n_rand, replace=False)  # (n_rand,)
             rows, cols = r0 + select // nc, c0 + select % nc
+            # 两个整数数组的高级索引会复制数据
             target_s = torch.as_tensor(images[img_i][rows, cols], dtype=torch.float32,
                                        device=device)  # (n_rand, 3)
             rays_o, rays_d = get_rays_at(K, pose, torch.as_tensor(rows, device=device),
                                          torch.as_tensor(cols, device=device))  # (n_rand, 3)
-            batch_rays = torch.stack([rays_o, rays_d], 0)
+            batch_rays = torch.stack([rays_o, rays_d], dim=0)
 
         # ----- Core optimization loop -----
         rgb, disp, acc, extras = render(H, W, K, chunk=args.chunk, rays=batch_rays,

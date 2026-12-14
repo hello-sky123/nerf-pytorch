@@ -198,8 +198,10 @@ def get_rays_at(K, c2w, rows, cols):
     结果与 get_rays(H, W, K, c2w) 再按 [rows, cols] 取出的逐位相同，但不必先算出整张图的光线"""
     i = cols.to(c2w.dtype)  # 列号对应 get_rays 里的 i（沿 x）
     j = rows.to(c2w.dtype)  # 行号对应 j（沿 y）
-    dirs = torch.stack([(i - K[0][2]) / K[0][0], -(j - K[1][2]) / K[1][1], -torch.ones_like(i)], -1)
-    rays_d = torch.sum(dirs[..., None, :] * c2w[:3, :3], -1)
+    # 求各像素的归一化坐标，OpenGL的坐标系是右手坐标系，x 轴向右，y 轴向上，z 轴朝后
+    # stack 会在 dim 指定的位置新增一维
+    dirs = torch.stack([(i - K[0][2]) / K[0][0], -(j - K[1][2]) / K[1][1], -torch.ones_like(i)], dim=-1)
+    rays_d = torch.sum(dirs[..., None, :] * c2w[:3, :3], axis=-1)
     rays_o = c2w[:3, -1].expand(rays_d.shape)
     return rays_o, rays_d
 
