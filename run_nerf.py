@@ -64,6 +64,7 @@ def batchify_rays(rays_flat, chunk=1024 * 32, **kwargs):
     """Render rays in smaller minibatches to avoid OOM.
     """
     all_ret = {}
+    # 按 chunk 分块处理 rays_flat，每次处理 chunk 条光线，调用 render_rays 渲染，最后把结果拼接起来
     for i in range(0, rays_flat.shape[0], chunk):
         ret = render_rays(rays_flat[i: i + chunk], **kwargs)
         for k in ret:
@@ -130,9 +131,9 @@ def render(H, W, K, chunk=1024 * 32, rays=None, c2w=None, ndc=True,
 
     # rays_d[..., :1] 切片，... 表示匹配剩余所有维度，最后的切片 :1 --> 保留这个维度，整数索引 0 --> 删除这个维度
     near, far = near * torch.ones_like(rays_d[..., :1]), far * torch.ones_like(rays_d[..., :1])
-    rays = torch.cat([rays_o, rays_d, near, far], -1)
+    rays = torch.cat([rays_o, rays_d, near, far], dim=-1)
     if use_view_dirs:
-        rays = torch.cat([rays, view_dirs], -1)
+        rays = torch.cat([rays, view_dirs], dim=-1)
 
     # Render and reshape
     all_ret = batchify_rays(rays, chunk, **kwargs)
@@ -285,7 +286,7 @@ def create_nerf(args):
     return render_kwargs_train, render_kwargs_test, start, optimizer
 
 
-def raw2outputs(raw, z_vals, rays_d, raw_noise_std=0., white_bkgd=False, pytest=False):
+def raw2outputs(raw, z_vals, rays_d, raw_noise_std=0., white_bkgd=False):
     """Transforms model's predictions to semantically meaningful values.
     Args:
         raw: [num_rays, num_samples along ray, 4]. Prediction from model.
@@ -310,12 +311,6 @@ def raw2outputs(raw, z_vals, rays_d, raw_noise_std=0., white_bkgd=False, pytest=
     noise = 0.
     if raw_noise_std > 0.:
         noise = torch.randn_like(raw[..., 3]) * raw_noise_std
-
-        # Overwrite randomly sampled data if pytest
-        if pytest:
-            np.random.seed(0)
-            noise = np.random.rand(*list(raw[..., 3].shape)) * raw_noise_std
-            noise = torch.tensor(noise, dtype=raw.dtype, device=raw.device)
 
     alpha = raw2alpha(raw[..., 3] + noise, dists)  # [N_rays, n_samples]
     # weights = alpha * tf.math.cumprod(1.-alpha + 1e-10, -1, exclusive=True)
@@ -348,7 +343,6 @@ def render_rays(ray_batch,
                 network_fine=None,
                 white_bkgd=False,
                 raw_noise_std=0.,
-                pytest=False,
                 debug=False):
     """Volumetric rendering.
     Args:
@@ -367,7 +361,8 @@ def render_rays(ray_batch,
         These samples are only passed to network_fine.
       network_fine: "fine" network with same spec as network_fn.
       white_bkgd: bool. If True, assume a white background.
-      raw_noise_std: ...
+      raw_noise_std: float. Std of the Gaussian noise added to the raw density before
+        activation, a regulariser against floaters. 0 turns it off; testing always uses 0.
       debug: bool. If True, report outputs that contain nan or inf.
     Returns:
       rgb_map: [num_rays, 3]. Estimated RGB color of a ray. Comes from fine model.
@@ -384,7 +379,7 @@ def render_rays(ray_batch,
     rays_o, rays_d = ray_batch[:, 0:3], ray_batch[:, 3:6]  # [N_rays, 3] each
     view_dirs = ray_batch[:, -3:] if ray_batch.shape[-1] > 8 else None
     bounds = torch.reshape(ray_batch[..., 6:8], [-1, 1, 2])
-    near, far = bounds[..., 0], bounds[..., 1]  # [-1,1]
+    near, far = bounds[..., 0], bounds[..., 1]  # [N_rays, 1] each
 
     t_vals = torch.linspace(0., 1., steps=n_samples, device=ray_batch.device)
     if not lin_disp:
@@ -401,23 +396,14 @@ def render_rays(ray_batch,
         lower = torch.cat([z_vals[..., :1], mids], -1)
         # stratified samples in those intervals
         t_rand = torch.rand_like(z_vals)
-
-        # Pytest, overwrite u with NumPy's fixed random numbers
-        if pytest:
-            np.random.seed(0)
-            t_rand = np.random.rand(*list(z_vals.shape))
-            t_rand = torch.tensor(t_rand, dtype=z_vals.dtype, device=z_vals.device)
-
         z_vals = lower + (upper - lower) * t_rand
 
     pts = rays_o[..., None, :] + rays_d[..., None, :] * \
         z_vals[..., :, None]  # [N_rays, n_samples, 3]
 
-
-#     raw = run_network(pts)
     raw = network_query_fn(pts, view_dirs, network_fn)
     rgb_map, disp_map, acc_map, weights, depth_map = raw2outputs(
-        raw, z_vals, rays_d, raw_noise_std, white_bkgd, pytest=pytest)
+        raw, z_vals, rays_d, raw_noise_std, white_bkgd)
 
     ret: dict[str, torch.Tensor] = {}
     if n_importance > 0:
@@ -425,7 +411,7 @@ def render_rays(ray_batch,
 
         z_vals_mid = .5 * (z_vals[..., 1:] + z_vals[..., :-1])
         z_samples = sample_pdf(
-            z_vals_mid, weights[..., 1:-1], n_importance, det=(perturb == 0.), pytest=pytest)
+            z_vals_mid, weights[..., 1:-1], n_importance, det=(perturb == 0.))
         z_samples = z_samples.detach()
         ret['z_std'] = torch.std(z_samples, dim=-1, unbiased=False)  # [N_rays]
 
@@ -434,11 +420,10 @@ def render_rays(ray_batch,
             z_vals[..., :, None]  # [N_rays, n_samples + n_importance, 3]
 
         run_fn = network_fn if network_fine is None else network_fine
-#         raw = run_network(pts, fn=run_fn)
         raw = network_query_fn(pts, view_dirs, run_fn)
 
         rgb_map, disp_map, acc_map, weights, depth_map = raw2outputs(
-            raw, z_vals, rays_d, raw_noise_std, white_bkgd, pytest=pytest)
+            raw, z_vals, rays_d, raw_noise_std, white_bkgd)
 
     ret['rgb_map'] = rgb_map
     ret['disp_map'] = disp_map
@@ -804,9 +789,10 @@ def train():
                                        device=device)  # (n_rand, 3)
             rays_o, rays_d = get_rays_at(K, pose, torch.as_tensor(rows, device=device),
                                          torch.as_tensor(cols, device=device))  # (n_rand, 3)
-            batch_rays = torch.stack([rays_o, rays_d], dim=0)
+            batch_rays = torch.stack([rays_o, rays_d], dim=0)  # (2, n_rand, 3) 在前面增加一个维度
 
         # ----- Core optimization loop -----
+        # **dict 先展开为关键字参数，再按名字匹配，形参表里找不到名字，最后都收进 **kwargs 里
         rgb, _, _, extras = render(H, W, K, chunk=args.chunk, rays=batch_rays,
                                    **render_kwargs_train)
 

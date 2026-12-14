@@ -243,7 +243,7 @@ def ndc_rays(H, W, focal, near, rays_o, rays_d):
 
 
 # Hierarchical sampling (section 5.2)
-def sample_pdf(bins, weights, n_samples, det=False, pytest=False):
+def sample_pdf(bins, weights, n_samples, det=False):
     # Get pdf
     weights = weights + 1e-5  # prevent nans
     pdf = weights / torch.sum(weights, -1, keepdim=True)
@@ -256,19 +256,6 @@ def sample_pdf(bins, weights, n_samples, det=False, pytest=False):
         u = u.expand(list(cdf.shape[:-1]) + [n_samples])
     else:
         u = torch.rand(list(cdf.shape[:-1]) + [n_samples], device=cdf.device)
-
-    # Pytest, overwrite u with NumPy's fixed random numbers
-    if pytest:
-        np.random.seed(0)
-        new_shape = list(cdf.shape[:-1]) + [n_samples]
-        if det:
-            u = np.linspace(0., 1., n_samples)
-            u = np.broadcast_to(u, new_shape)
-        else:
-            u = np.random.rand(*new_shape)
-        # match cdf's device/dtype; torch.tensor copies, so the read-only
-        # broadcast view from the det branch is fine.
-        u = torch.tensor(u, dtype=cdf.dtype, device=cdf.device)
 
     # Invert CDF
     u = u.contiguous()
