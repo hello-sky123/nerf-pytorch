@@ -346,7 +346,6 @@ def render_rays(ray_batch,
                 network_fine=None,
                 white_bkgd=False,
                 raw_noise_std=0.,
-                verbose=False,
                 pytest=False,
                 debug=False):
     """Volumetric rendering.
@@ -367,7 +366,6 @@ def render_rays(ray_batch,
       network_fine: "fine" network with same spec as network_fn.
       white_bkgd: bool. If True, assume a white background.
       raw_noise_std: ...
-      verbose: bool. If True, print more debugging info.
       debug: bool. If True, report outputs that contain nan or inf.
     Returns:
       rgb_map: [num_rays, 3]. Estimated RGB color of a ray. Comes from fine model.
@@ -807,9 +805,8 @@ def train():
             batch_rays = torch.stack([rays_o, rays_d], dim=0)
 
         # ----- Core optimization loop -----
-        rgb, disp, acc, extras = render(H, W, K, chunk=args.chunk, rays=batch_rays,
-                                        verbose=i < 10, ret_raw=True,
-                                        **render_kwargs_train)
+        rgb, _, _, extras = render(H, W, K, chunk=args.chunk, rays=batch_rays,
+                                   **render_kwargs_train)
 
         optimizer.zero_grad()
         img_loss = img2mse(rgb, target_s)
