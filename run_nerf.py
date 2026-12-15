@@ -161,8 +161,13 @@ def render_path(render_poses: torch.Tensor, H, W, K, chunk, render_kwargs, gt_im
         K[:2] /= render_factor
         if gt_imgs is not None:
             # 渲染结果是 H/render_factor 大小，和真值对不上，没法逐像素比
-            print(f'[Warning] no PSNR with --render_factor {render_factor}: '
-                  f'the render is {H}x{W} but the ground truth is not')
+            tqdm.write(f'[Warning] no PSNR with --render_factor {render_factor}: '
+                       f'the render is {H}x{W} but the ground truth is not')
+
+    # 真值在循环里逐帧转 numpy 会重复拷贝，先整体转换一次；降采样时不计算 PSNR，不必转
+    if gt_imgs is not None and render_factor == 0:
+        gt_imgs = [g.cpu().numpy() if isinstance(g, torch.Tensor) else np.asarray(g)
+                   for g in gt_imgs]
 
     # 按最终大小一次分配，逐帧写入；先攒成列表再 np.stack 会同时持有两份全部帧
     rgbs = np.empty((len(render_poses), H, W, 3), dtype=np.float32)
@@ -176,9 +181,7 @@ def render_path(render_poses: torch.Tensor, H, W, K, chunk, render_kwargs, gt_im
 
         # 有真值时逐帧算 PSNR；降采样渲染的分辨率与真值不同，不算（上面已提示过）
         if gt_imgs is not None and render_factor == 0:
-            gt = gt_imgs[i]
-            gt = gt.cpu().numpy() if isinstance(gt, torch.Tensor) else np.asarray(gt)
-            psnrs.append(-10. * np.log10(np.mean(np.square(rgbs[i] - gt))))
+            psnrs.append(-10. * np.log10(np.mean(np.square(rgbs[i] - gt_imgs[i]))))
 
         if save_dir is not None:
             rgb8 = to8b(rgbs[i])
