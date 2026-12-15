@@ -120,6 +120,13 @@ git checkout reproduce
 py.test
 ```
 
+### Unit tests
+
+`tests/` checks the ray geometry, NDC, positional encoding, volume rendering, hierarchical sampling and the loader helpers on tiny synthetic inputs. It needs no datasets, GPU or extra packages, and runs in about a second:
+```
+python -m unittest discover -s tests
+```
+
 ## Method
 
 [NeRF: Representing Scenes as Neural Radiance Fields for View Synthesis](http://tancik.com/nerf)  
