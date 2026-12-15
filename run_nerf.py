@@ -49,11 +49,13 @@ def run_network(inputs, view_dirs, fn, embed_fn, embed_dirs_fn, net_chunk=1024 *
     embedded = embed_fn(inputs_flat)  # 位置编码
 
     if view_dirs is not None:
-        # 每条光线只有一个方向，但网络需要为每个采样点提供方向信息，[:, None] None 索引的作用是在该位置插入一个大小为 1 的新维度
-        input_dirs = view_dirs[:, None].expand(inputs.shape)
-        input_dirs_flat = torch.reshape(input_dirs, [-1, input_dirs.shape[-1]])
-        embedded_dirs = embed_dirs_fn(input_dirs_flat)
-        embedded = torch.cat([embedded, embedded_dirs], -1)
+        # 同一条光线上所有采样点的方向相同，所以每条光线只编码一次（[N_rays, C]），
+        # 再用零步长的 expand 广播到每个采样点，不必对 N_rays * N_samples 个重复方向逐个算 sin/cos。
+        # 两边都整理成 [N_rays, N_samples, C] 再拼接，cat 只复制这一次，之后展平是视图
+        embedded_dirs = embed_dirs_fn(view_dirs)
+        embedded_dirs = embedded_dirs[:, None].expand(*inputs.shape[:-1], embedded_dirs.shape[-1])
+        embedded = torch.cat([embedded.reshape(*inputs.shape[:-1], -1), embedded_dirs], -1)
+        embedded = embedded.reshape(-1, embedded.shape[-1])
 
     outputs_flat = batchify(fn, net_chunk)(embedded)
     outputs = torch.reshape(outputs_flat, list(inputs.shape[: -1]) + [outputs_flat.shape[-1]])
