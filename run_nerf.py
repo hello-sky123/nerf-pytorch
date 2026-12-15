@@ -756,6 +756,11 @@ def train():
     print('TEST views are', i_test)
     print('VAL views are', i_val)
 
+    train_log = open_train_log(os.path.join(base_dir, exp_name, 'train_log.csv'), start)
+    # 两次记录之间各步 fine 网络的 MSE 之和。留在设备上累加，记录时才 .item()，
+    # 不必每步都等 GPU 同步
+    mse_sum, mse_count = torch.zeros((), device=device), 0
+
     start = start + 1
     for i in trange(start, n_iters):
 
@@ -819,6 +824,9 @@ def train():
 
         loss.backward()  # 从 loss 沿计算图反向传播，算出每个参数的梯度并存到参数的 .grad 属性里
         optimizer.step()  # 根据参数的 .grad 属性更新参数值
+        lr = optimizer.param_groups[0]['lr']  # 这一步实际用的学习率，下面会改成下一步的
+        mse_sum += img_loss.detach()
+        mse_count += 1
 
         # 学习率衰减，算出的是下一步用的学习率。指数用 i - 1，与原来单独计数的 global_step
         # （第 i 步时等于 i - 1）一致，保持学习率曲线不变
@@ -864,7 +872,38 @@ def train():
             evaluate_split('test', i_test, i)
 
         if i % args.print_interval == 0:
-            tqdm.write(f"[TRAIN] Iter: {i} Loss: {loss.item()}  PSNR: {psnr.item()}")
+            # 单个批次只有 n_rand 条光线，PSNR 波动大；psnr_avg 用两次记录之间的平均 MSE 换算，
+            # 先平均 MSE 再取对数，而不是平均各步的 PSNR
+            psnr_avg = mse2psnr(mse_sum / mse_count).item()
+            mse_sum.zero_()
+            mse_count = 0
+            tqdm.write(f"[TRAIN] Iter: {i} Loss: {loss.item()}  PSNR: {psnr.item()}  "
+                       f"PSNR avg: {psnr_avg:.2f}")
+            train_log.write(f'{i},{loss.item():.6g},{psnr.item():.4f},{psnr_avg:.4f},{lr:.6g}\n')
+
+    train_log.close()
+
+
+TRAIN_LOG_FIELDS = ('step', 'loss', 'psnr', 'psnr_avg', 'lr')
+
+
+def open_train_log(path, start):
+    """打开训练日志 CSV，返回行缓冲的文件对象：每写一行就落盘，训练中途就能查看，进程崩溃也不丢。
+
+    每隔 print_interval 步一行，列为 TRAIN_LOG_FIELDS：步数、总损失（fine + coarse）、
+    这一批的 PSNR、上次记录以来的平均 PSNR、这一步的学习率。PSNR 只算 fine 网络。
+    续训时只保留 step <= start 的行：上次在最后一个 checkpoint 之后记下的步，
+    这次会从 start + 1 重新训练、重新记录，不删就会出现重复的步数。start 为 0 时从头写。
+    """
+    kept = []
+    if os.path.exists(path):
+        with open(path) as f:
+            lines = f.read().splitlines()
+        kept = [line for line in lines[1:] if line and int(line.split(',', 1)[0]) <= start]
+    f = open(path, 'w', buffering=1)
+    f.write(','.join(TRAIN_LOG_FIELDS) + '\n')
+    f.writelines(line + '\n' for line in kept)
+    return f
 
 
 if __name__ == '__main__':
