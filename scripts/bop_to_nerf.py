@@ -92,6 +92,10 @@ def main():
                          '否则 file_path 直接指向 BOP 的原始 RGB，背景是整幅真实桌面场景。'
                          'LINEMOD 的物体只占约 3% 像素，没有 alpha 时 NeRF 无法把物体'
                          '和背景分开；有了 alpha 才能配合 --white_bkgd 做合成')
+    ap.add_argument('--margin_mm', type=float, default=150.,
+                    help='near/far 在相机距离两侧各留的余量，单位毫米，换算时同样乘 --scale。'
+                         '要不小于物体半径才能把物体包进来；默认 150 覆盖 LINEMOD 最大的物体'
+                         '（直径约 283 mm）')
     args = ap.parse_args()
 
     scene = os.path.join(args.bop_dir, f'{args.obj_id:06d}')
@@ -132,11 +136,13 @@ def main():
     if not frames:
         raise SystemExit(f'物体 {args.obj_id} 在 {scene} 里没有标注')
 
-    # 相机都在以物体为心的球面上，near/far 取球半径上下各留一点余量。
-    # 物体最大尺寸远小于相机距离，所以用“距离 ± 0.15m”足够把物体包进来
+    # 相机都在以物体为心的球面上，near/far 取球半径两侧各留 margin_mm 的余量。
+    # 余量和平移一样乘 scale：原来写死 0.15，按 1e-3 的米制算是 150 mm，换成默认的 1e-2
+    # 后只剩 15 mm，比 ape 的半径（约 51 mm）还小，near/far 会切进物体
     dists = np.asarray(dists)
-    near = float(max(dists.min() - 0.15, 1e-3))
-    far = float(dists.max() + 0.15)
+    margin = args.margin_mm * args.scale
+    near = float(max(dists.min() - margin, 1e-3))
+    far = float(dists.max() + margin)
 
     # 均匀抽帧划分，保证三个子集都覆盖整个视球
     idx = np.arange(len(frames))
@@ -152,7 +158,7 @@ def main():
         with open(os.path.join(args.out_dir, f'transforms_{name}.json'), 'w') as fp:
             json.dump(out, fp)
         print(f'  {name}: {len(fr)} 帧')
-    print(f'  相机距离 {dists.min():.3f} ~ {dists.max():.3f} m，'
+    print(f'  相机距离 {dists.min():.3f} ~ {dists.max():.3f}（已乘 --scale），'
           f'near/far = {near:.3f} / {far:.3f}')
     print(f'  K[0,0] = {frames[0]["intrinsic_matrix"][0][0]:.4f}, '
           f'主点 = ({frames[0]["intrinsic_matrix"][0][2]:.2f}, '

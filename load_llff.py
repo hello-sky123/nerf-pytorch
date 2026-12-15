@@ -25,27 +25,28 @@ def _minify(base_dir, factors=None, resolutions=None):
     if not needtoload:
         return
 
-    from shutil import which
-    from subprocess import check_output
+    import shutil
+    import subprocess
 
     # mogrify is ImageMagick, an external non-Python dependency that is often
     # absent. Check up front and say so, rather than dying further down with a
     # bare CalledProcessError exit status 127.
-    if which('mogrify') is None:
+    if shutil.which('mogrify') is None:
         raise RuntimeError(
             f'ImageMagick (mogrify) is required to resize the LLFF images in {base_dir!r} '
             'but was not found. Either install it (e.g. `sudo apt install '
             'imagemagick`) or pre-create the resized image directory '
             'yourself.')
 
-    imgdir = os.path.join(base_dir, 'images')
-    imgs = [os.path.join(imgdir, f) for f in sorted(os.listdir(imgdir))]
-    imgs = [f for f in imgs if any([f.endswith(ex)
-                                   for ex in ['JPG', 'jpg', 'png', 'jpeg', 'PNG']])]
-    imgdir_orig = imgdir
+    imgdir_orig = os.path.join(base_dir, 'images')
+    # 只用第一张图的扩展名，决定让 mogrify 处理哪些文件
+    first = next((f for f in sorted(os.listdir(imgdir_orig))
+                  if f.endswith(('JPG', 'jpg', 'png', 'jpeg', 'PNG'))), None)
+    if first is None:
+        raise FileNotFoundError(f'no images to minify in {imgdir_orig!r}')
+    ext = first.split('.')[-1]
 
-    wd = os.getcwd()
-
+    # 不经过 shell：路径里有空格或 && 时，拼成的命令会被 shell 拆开（本仓库的路径就是这样）
     for r in factors + resolutions:
         if isinstance(r, int):
             name = f'images_{r}'
@@ -59,18 +60,21 @@ def _minify(base_dir, factors=None, resolutions=None):
 
         print('Minifying', r, base_dir)
 
+        # 复制 images/ 里的全部文件（不含子目录），再在副本上原地缩放
         os.makedirs(imgdir)
-        check_output(f'cp {imgdir_orig}/* {imgdir}', shell=True)
+        for f in sorted(os.listdir(imgdir_orig)):
+            if os.path.isfile(os.path.join(imgdir_orig, f)):
+                shutil.copy2(os.path.join(imgdir_orig, f), imgdir)
 
-        ext = imgs[0].split('.')[-1]
-        args = ' '.join(['mogrify', '-resize', resizearg, '-format', 'png', f'*.{ext}'])
-        print(args)
-        os.chdir(imgdir)
-        check_output(args, shell=True)
-        os.chdir(wd)
+        # -format png 另存为 PNG；源文件不是 PNG 时会留下原图，随后删掉
+        srcs = sorted(f for f in os.listdir(imgdir) if f.endswith(f'.{ext}'))
+        args = ['mogrify', '-resize', resizearg, '-format', 'png', *srcs]
+        print(' '.join(args[:5]), f'<{len(srcs)} *.{ext} files>')
+        subprocess.run(args, cwd=imgdir, check=True)
 
         if ext != 'png':
-            check_output(f'rm {imgdir}/*.{ext}', shell=True)
+            for f in srcs:
+                os.remove(os.path.join(imgdir, f))
             print('Removed duplicates')
         print('Done')
 
@@ -91,7 +95,6 @@ def _load_data(base_dir, factor=None, width=None, height=None, load_imgs=True):
     if factor is not None:
         sfx = f'_{factor}'
         _minify(base_dir, factors=[factor])
-        factor = factor
     elif height is not None:
         factor = sh[0] / float(height)
         width = int(sh[1] / factor)
@@ -105,16 +108,16 @@ def _load_data(base_dir, factor=None, width=None, height=None, load_imgs=True):
     else:
         factor = 1
 
+    # 出错时直接抛异常：原来 print 后返回 None，调用方解包时只报 cannot unpack NoneType，看不出原因
     imgdir = os.path.join(base_dir, 'images' + sfx)
     if not os.path.exists(imgdir):
-        print(imgdir, 'does not exist, returning')
-        return
+        raise FileNotFoundError(f'LLFF image directory {imgdir!r} does not exist')
 
     imgfiles = [os.path.join(imgdir, f) for f in sorted(os.listdir(imgdir))
                 if f.endswith('JPG') or f.endswith('jpg') or f.endswith('png')]
     if poses.shape[-1] != len(imgfiles):
-        print(f'Mismatch between imgs {len(imgfiles)} and poses {poses.shape[-1]} !!!!')
-        return
+        raise RuntimeError(f'{imgdir!r} has {len(imgfiles)} images but poses_bounds.npy has '
+                           f'{poses.shape[-1]} poses')
 
     sh = imageio.imread(imgfiles[0]).shape
     poses[:2, 4, :] = np.array(sh[:2]).reshape([2, 1])
