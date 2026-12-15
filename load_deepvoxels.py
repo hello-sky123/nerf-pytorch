@@ -5,44 +5,15 @@ from scene_data import SceneData, intrinsics, read_image
 
 def load_dv_data(scene='cube', base_dir='/data/deepvoxels', test_skip=8):
 
-    def parse_intrinsics(filepath, trgt_sidelength, invert_y=False):
-        # Get camera intrinsics
+    def parse_focal(filepath, trgt_sidelength):
+        """读 intrinsics.txt，返回缩放到 trgt_sidelength 分辨率后的焦距。
+        第 1 行是 f cx cy ...，第 5 行是原始的 height width。文件里还有主点、网格中心、
+        近平面、尺度等，这里都用不到：主点按画面中心算，近远平面由相机分布决定"""
         with open(filepath, 'r') as file:
-            f, cx, cy = list(map(float, file.readline().split()))[:3]
-            grid_barycenter = np.array(list(map(float, file.readline().split())))
-            near_plane = float(file.readline())
-            scale = float(file.readline())
-            height, width = map(float, file.readline().split())
-
-            try:
-                world2cam_poses = int(file.readline())
-            except ValueError:
-                world2cam_poses = None
-
-        if world2cam_poses is None:
-            world2cam_poses = False
-
-        world2cam_poses = bool(world2cam_poses)
-
-        print(cx, cy, f, height, width)
-
-        cx = cx / width * trgt_sidelength
-        cy = cy / height * trgt_sidelength
-        f = trgt_sidelength / height * f
-
-        fx = f
-        if invert_y:
-            fy = -f
-        else:
-            fy = f
-
-        # Build the intrinsic matrices
-        full_intrinsic = np.array([[fx, 0., cx, 0.],
-                                   [0., fy, cy, 0],
-                                   [0., 0, 1, 0],
-                                   [0, 0, 0, 1]])
-
-        return full_intrinsic, grid_barycenter, scale, near_plane, world2cam_poses
+            lines = file.read().splitlines()
+        f = float(lines[0].split()[0])
+        height = float(lines[4].split()[0])
+        return trgt_sidelength / height * f
 
     def load_pose(filename):
         assert os.path.isfile(filename)
@@ -53,12 +24,7 @@ def load_dv_data(scene='cube', base_dir='/data/deepvoxels', test_skip=8):
     W = 512
     deepvoxels_base = f'{base_dir}/train/{scene}/'
 
-    full_intrinsic, grid_barycenter, scale, near_plane, world2cam_poses = parse_intrinsics(
-        os.path.join(deepvoxels_base, 'intrinsics.txt'), H)
-    print(full_intrinsic, grid_barycenter, scale, near_plane, world2cam_poses)
-    # full_intrinsic 里也有主点，但沿用原来的做法：只取焦距，主点按画面中心算
-    focal = float(full_intrinsic[0, 0])
-    print(H, W, focal)
+    focal = parse_focal(os.path.join(deepvoxels_base, 'intrinsics.txt'), H)
 
     def dir2poses(posedir):
         poses = np.stack([load_pose(os.path.join(posedir, f))
@@ -101,8 +67,6 @@ def load_dv_data(scene='cube', base_dir='/data/deepvoxels', test_skip=8):
     poses = np.concatenate([poses, valposes, testposes], 0)
 
     render_poses = testposes
-
-    print(poses.shape, imgs.shape)
 
     # 相机分布在一个球面上，hemi_R 是球半径，物体在球心附近，取 [R-1, R+1]
     hemi_R = float(np.mean(np.linalg.norm(poses[:, :3, -1], axis=-1)))

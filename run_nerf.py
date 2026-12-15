@@ -307,7 +307,6 @@ def raw2outputs(raw, z_vals, rays_d, raw_noise_std=0., white_bkgd=False):
         disp_map: [num_rays]. Disparity map, 1 / (depth_map / acc_map); 0 for empty rays.
         acc_map: [num_rays]. Sum of weights along each ray.
         weights: [num_rays, num_samples]. Weights assigned to each sampled color.
-        depth_map: [num_rays]. Estimated distance to object.
     """
     # 采样点间距
     dists = z_vals[..., 1:] - z_vals[..., :-1]
@@ -342,7 +341,7 @@ def raw2outputs(raw, z_vals, rays_d, raw_noise_std=0., white_bkgd=False):
     if white_bkgd:
         rgb_map = rgb_map + (1. - acc_map[..., None])
 
-    return rgb_map, disp_map, acc_map, weights, depth_map
+    return rgb_map, disp_map, acc_map, weights
 
 
 def render_rays(ray_batch,
@@ -413,7 +412,7 @@ def render_rays(ray_batch,
 
     # 对点做位置编码和方向编码，送入 coarse 网络预测颜色和密度
     raw = network_query_fn(pts, view_dirs, network_fn)
-    rgb_map, disp_map, acc_map, weights, _ = raw2outputs(
+    rgb_map, disp_map, acc_map, weights = raw2outputs(
         raw, z_vals, rays_d, raw_noise_std, white_bkgd)
 
     ret: dict[str, torch.Tensor] = {}
@@ -434,7 +433,7 @@ def render_rays(ray_batch,
         run_fn = network_fn if network_fine is None else network_fine
         raw = network_query_fn(pts, view_dirs, run_fn)
 
-        rgb_map, disp_map, acc_map, weights, _ = raw2outputs(
+        rgb_map, disp_map, acc_map, weights = raw2outputs(
             raw, z_vals, rays_d, raw_noise_std, white_bkgd)
 
     ret['rgb_map'] = rgb_map
@@ -519,7 +518,7 @@ def config_parser():
                         help='downsampling factor to speed up rendering, '
                              'set 4 or 8 for fast preview')
 
-    # training options
+    # center crop options (training, --no_batching only)
     parser.add_argument("--pre_crop_iters", type=int, default=0,
                         help='number of steps to train on central crops; '
                              'requires --no_batching, otherwise it has no effect')
@@ -663,7 +662,6 @@ def train():
 
     # Create nerf model
     render_kwargs_train, render_kwargs_test, start, optimizer = create_nerf(args)
-    global_step = start
 
     bds_dict = {
         'near': near,
@@ -820,10 +818,11 @@ def train():
         loss.backward()  # 从 loss 沿计算图反向传播，算出每个参数的梯度并存到参数的 .grad 属性里
         optimizer.step()  # 根据参数的 .grad 属性更新参数值
 
-        # 学习率衰减
+        # 学习率衰减，算出的是下一步用的学习率。指数用 i - 1，与原来单独计数的 global_step
+        # （第 i 步时等于 i - 1）一致，保持学习率曲线不变
         decay_rate = 0.1
         decay_steps = args.learning_rate_decay * 1000
-        new_learning_rate = args.learning_rate * (decay_rate ** (global_step / decay_steps))
+        new_learning_rate = args.learning_rate * (decay_rate ** ((i - 1) / decay_steps))
         for param_group in optimizer.param_groups:
             param_group['lr'] = new_learning_rate
 
@@ -833,7 +832,7 @@ def train():
             path = os.path.join(base_dir, exp_name, f'{i:06d}.tar')
             # n_importance 为 0 时没有 fine 网络，存 None；读取时同样只在有 fine 网络时才加载
             network_fine = render_kwargs_train['network_fine']
-            # 第 i 步的更新已经完成，存 i 而不是 global_step（此时等于 i - 1），续训从第 i + 1 步开始
+            # 第 i 步的更新已经完成，存 i，续训从第 i + 1 步开始
             torch.save({
                 'global_step': i,
                 'network_fn_state_dict': render_kwargs_train['network_fn'].state_dict(),
@@ -864,8 +863,6 @@ def train():
 
         if i % args.print_interval == 0:
             tqdm.write(f"[TRAIN] Iter: {i} Loss: {loss.item()}  PSNR: {psnr.item()}")
-
-        global_step += 1
 
 
 if __name__ == '__main__':

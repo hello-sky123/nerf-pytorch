@@ -3,41 +3,8 @@ import os
 
 import numpy as np
 
-from load_blender import resize_area
+from load_blender import pose_spherical, resize_area
 from scene_data import SceneData, read_image
-
-
-def trans_t(t):
-    return np.array([
-        [1, 0, 0, 0],
-        [0, 1, 0, 0],
-        [0, 0, 1, t],
-        [0, 0, 0, 1]], dtype=np.float32)
-
-
-def rot_phi(phi):
-    return np.array([
-        [1, 0, 0, 0],
-        [0, np.cos(phi), -np.sin(phi), 0],
-        [0, np.sin(phi), np.cos(phi), 0],
-        [0, 0, 0, 1]], dtype=np.float32)
-
-
-def rot_theta(th):
-    return np.array([
-        [np.cos(th), 0, -np.sin(th), 0],
-        [0, 1, 0, 0],
-        [np.sin(th), 0, np.cos(th), 0],
-        [0, 0, 0, 1]], dtype=np.float32)
-
-
-def pose_spherical(theta, phi, radius):
-    c2w = trans_t(radius)
-    c2w = rot_phi(phi / 180. * np.pi) @ c2w
-    c2w = rot_theta(theta / 180. * np.pi) @ c2w
-    c2w = np.array([[-1., 0., 0., 0.], [0., 0., 1., 0.],
-                    [0., 1., 0., 0.], [0., 0., 0., 1.]], dtype=np.float32) @ c2w
-    return c2w
 
 
 def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):
@@ -63,9 +30,6 @@ def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):
     # 读第一张图得到分辨率，JSON 里没有记录图像尺寸
     first_img = read_image(frames[0]['file_path'])
     H, W = first_img.shape[:2]
-    # Read the split explicitly instead of relying on `meta` leaking out of the
-    # loop above. 'test' is the last split, so this is the value the leaked
-    # variable held.
     # LINEMOD 的 JSON 带了完整的 K，主点不一定在画面中心，所以直接用它而不是只取焦距
     K = np.array(metas['test']['frames'][0]['intrinsic_matrix'], dtype=np.float32)
     print(f"Focal: {float(K[0, 0])}")
