@@ -200,7 +200,8 @@ def create_nerf(args):
       render_kwargs_train, render_kwargs_test: keyword arguments for render(). They share the
         same model objects; the test copy turns off perturb and raw_noise_std. near and far are
         not set here, the caller adds them once the data is loaded.
-      start: the global step to resume from, 0 when nothing is reloaded.
+      start: number of steps already trained (the checkpoint's global_step), 0 when nothing
+        is reloaded. Training resumes at step start + 1.
       optimizer: Adam over the parameters of both models.
     """
     # 空间坐标位置编码函数和编码后的维度
@@ -802,37 +803,35 @@ def train():
         rgb, _, _, extras = render(H, W, K, chunk=args.chunk, rays=batch_rays,
                                    **render_kwargs_train)
 
+        # 把优化器管理的所有参数的梯度清空，为这一步的 loss.backward() 做准备
         optimizer.zero_grad()
         img_loss = img2mse(rgb, target_s)
         loss = img_loss
         psnr = mse2psnr(img_loss)
 
+        # 把 coarse 网络的颜色误差加进总损失，这样 coarse 网络也会被训练
         if 'rgb0' in extras:
             img_loss0 = img2mse(extras['rgb0'], target_s)
             loss = loss + img_loss0
 
-        loss.backward()
-        optimizer.step()
+        loss.backward()  # 从 loss 沿计算图反向传播，算出每个参数的梯度并存到参数的 .grad 属性里
+        optimizer.step()  # 根据参数的 .grad 属性更新参数值
 
-        # NOTE: IMPORTANT!
-        # ---   update learning rate   ---
+        # 学习率衰减
         decay_rate = 0.1
         decay_steps = args.learning_rate_decay * 1000
         new_learning_rate = args.learning_rate * (decay_rate ** (global_step / decay_steps))
         for param_group in optimizer.param_groups:
             param_group['lr'] = new_learning_rate
-        ################################
-
-        # print(f"Step: {global_step}, Loss: {loss}, Time: {dt}")
-        # -----           end            -----
 
         # Rest is logging
         if i % args.weights_interval == 0:
             path = os.path.join(base_dir, exp_name, f'{i:06d}.tar')
             # n_importance 为 0 时没有 fine 网络，存 None；读取时同样只在有 fine 网络时才加载
             network_fine = render_kwargs_train['network_fine']
+            # 第 i 步的更新已经完成，存 i 而不是 global_step（此时等于 i - 1），续训从第 i + 1 步开始
             torch.save({
-                'global_step': global_step,
+                'global_step': i,
                 'network_fn_state_dict': render_kwargs_train['network_fn'].state_dict(),
                 'network_fine_state_dict':
                     None if network_fine is None else network_fine.state_dict(),

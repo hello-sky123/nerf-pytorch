@@ -5,10 +5,9 @@ import torch.nn.functional as F
 import numpy as np
 
 
-# Misc
+# 训练损失（MSE）
 img2mse = lambda x, y: torch.mean((x - y) ** 2)
-# NOTE: the log(10) constant is built on x's own device/dtype, so this works
-# whichever device x is on.
+# 指标换算（MSE --> PSNR）
 mse2psnr = lambda x: -10. * \
     torch.log(x) / torch.log(torch.tensor([10.], dtype=x.dtype, device=x.device))
 to8b = lambda x: (255 * np.clip(x, 0, 1)).astype(np.uint8)
