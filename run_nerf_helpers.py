@@ -245,32 +245,37 @@ def ndc_rays(H, W, focal, near, rays_o, rays_d):
 # Hierarchical sampling (section 5.2)
 def sample_pdf(bins, weights, n_samples, det=False):
     # Get pdf
-    weights = weights + 1e-5  # prevent nans
-    pdf = weights / torch.sum(weights, -1, keepdim=True)
-    cdf = torch.cumsum(pdf, -1)
-    cdf = torch.cat([torch.zeros_like(cdf[..., :1]), cdf], -1)  # (batch, len(bins))
+    weights = weights + 1e-5  # 权重全为 0 时退化为均匀分布，避免 0/0
+    # 将权重归一化为概率分布
+    pdf = weights / torch.sum(weights, dim=-1, keepdim=True)
+    # 累计求和得到累积分布函数
+    cdf = torch.cumsum(pdf, dim=-1)
+    # 在每条光线的前面补 0，使得 cdf[j] 与 bins[j] 一一对应
+    cdf = torch.cat([torch.zeros_like(cdf[..., :1]), cdf], dim=-1)  # (batch, len(bins))
 
-    # Take uniform samples
+    # det=False：u 为独立随机数（训练）；det=True：u 取等间隔的固定值，结果可复现（测试）
     if det:
         u = torch.linspace(0., 1., steps=n_samples, device=cdf.device)
-        u = u.expand(list(cdf.shape[:-1]) + [n_samples])
+        u = u.expand(list(cdf.shape[:-1]) + [n_samples])  # 所有光线共用同一组 u（零步长视图，不复制内存）
     else:
         u = torch.rand(list(cdf.shape[:-1]) + [n_samples], device=cdf.device)
 
     # Invert CDF
-    u = u.contiguous()
+    u = u.contiguous()  # searchsorted 遇到不连续的 u 会警告并在内部复制
+    # torch.searchsorted 返回每个 u 在 cdf 中的插入位置 i，保证 cdf[i-1] <= u < cdf[i]；
+    # u >= cdf[-1] 时返回 len(cdf)，由下面的 above 钳位
     indices = torch.searchsorted(cdf, u, right=True)
-    below = torch.max(torch.zeros_like(indices - 1), indices - 1)
-    above = torch.min((cdf.shape[-1] - 1) * torch.ones_like(indices), indices)
-    gather_indices = torch.stack([below, above], -1)  # (batch, n_samples, 2)
+    below = (indices - 1).clamp(min=0)
+    above = indices.clamp(max=cdf.shape[-1] - 1)
 
-    matched_shape = [gather_indices.shape[0], gather_indices.shape[1], cdf.shape[-1]]
-    cdf_g = torch.gather(cdf.unsqueeze(1).expand(matched_shape), 2, gather_indices)
-    bins_g = torch.gather(bins.unsqueeze(1).expand(matched_shape), 2, gather_indices)
+    # 取出每个采样点所在区间两端的 cdf 值和深度值，形状都是 (batch, n_samples)
+    cdf_lo, cdf_hi = torch.gather(cdf, dim=-1, index=below), torch.gather(cdf, dim=-1, index=above)
+    bins_lo, bins_hi = torch.gather(bins, dim=-1, index=below), torch.gather(bins, dim=-1, index=above)
 
-    den = (cdf_g[..., 1] - cdf_g[..., 0])
-    den = torch.where(den < 1e-5, torch.ones_like(den), den)
-    t = (u - cdf_g[..., 0]) / den
-    samples = bins_g[..., 0] + t * (bins_g[..., 1] - bins_g[..., 0])
+    # 区间内按线性插值求逆：u 在 cdf 区间中的相对位置 t，映射到深度区间的同一位置
+    den = cdf_hi - cdf_lo
+    den = torch.where(den < 1e-5, 1., den)  # 区间概率质量过小（含 u=1 钳位后 den=0）时避免除以 0
+    t = (u - cdf_lo) / den
+    samples = bins_lo + t * (bins_hi - bins_lo)
 
     return samples

@@ -343,7 +343,6 @@ def render_rays(ray_batch,
                 network_fn,
                 network_query_fn,
                 n_samples,
-                ret_raw=False,
                 lin_disp=False,
                 perturb=0.,
                 n_importance=0,
@@ -360,7 +359,6 @@ def render_rays(ray_batch,
         in space.
       network_query_fn: function used for passing queries to network_fn.
       n_samples: int. Number of different times to sample along each ray.
-      ret_raw: bool. If True, include model's raw, unprocessed predictions.
       lin_disp: bool. If True, sample linearly in inverse depth rather than in depth.
       perturb: float, 0 or 1. If non-zero, each ray is sampled at stratified
         random points in time.
@@ -420,6 +418,8 @@ def render_rays(ray_batch,
         ret['rgb0'], ret['disp0'], ret['acc0'] = rgb_map, disp_map, acc_map
 
         z_vals_mid = .5 * (z_vals[..., 1:] + z_vals[..., :-1])
+        # 相邻中点围成 n_samples-2 个区间，各含一个采样点 z_vals[1:-1]；首尾两个采样点在中点范围之外，
+        # 没有对应区间，所以去掉 weights 的首尾两项，使 weights 与区间一一对应
         z_samples = sample_pdf(
             z_vals_mid, weights[..., 1:-1], n_importance, det=(perturb == 0.))
         z_samples = z_samples.detach()
@@ -438,8 +438,6 @@ def render_rays(ray_batch,
     ret['rgb_map'] = rgb_map
     ret['disp_map'] = disp_map
     ret['acc_map'] = acc_map
-    if ret_raw:
-        ret['raw'] = raw
 
     for k in ret:
         if debug and not torch.isfinite(ret[k]).all():
@@ -768,7 +766,7 @@ def train():
 
             i_batch += n_rand
             if i_batch >= rays_rgb.shape[0]:
-                print("Shuffle data after an epoch!")
+                tqdm.write("Shuffle data after an epoch!")
                 rand_idx = torch.randperm(rays_rgb.shape[0], device=device)
                 rays_rgb = rays_rgb[rand_idx]
                 i_batch = 0
@@ -785,8 +783,8 @@ def train():
                 dW = int(W // 2 * args.pre_crop_frac)
                 r0, c0, nr, nc = H // 2 - dH, W // 2 - dW, 2 * dH, 2 * dW
                 if i == start:
-                    print(f"[Config] Center cropping of size {2 * dH} x {2 * dW} "
-                          f"is enabled until iter {args.pre_crop_iters}")
+                    tqdm.write(f"[Config] Center cropping of size {2 * dH} x {2 * dW} "
+                               f"is enabled until iter {args.pre_crop_iters}")
             else:
                 r0, c0, nr, nc = 0, 0, H, W
 
