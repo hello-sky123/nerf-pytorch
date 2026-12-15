@@ -33,8 +33,6 @@ class Embedder:
     """
 
     def __init__(self, **kwargs):
-        self.out_dim = None
-        self.embed_fns = None
         self.kwargs = kwargs
         self.create_embedding_fn()
 

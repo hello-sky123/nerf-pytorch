@@ -107,9 +107,11 @@ def render(H, W, K, chunk=1024 * 32, rays=None, c2w=None, ndc=True,
     if c2w is not None:
         # 测试/推理阶段：渲染一整张完整的图
         rays_o, rays_d = get_rays(H, W, K, c2w)
-    else:
+    elif rays is not None:
         # use provided ray batch
         rays_o, rays_d = rays
+    else:
+        raise ValueError('render needs either rays or c2w')
 
     # provide ray directions as input
     view_dirs = rays_d
@@ -142,9 +144,9 @@ def render(H, W, K, chunk=1024 * 32, rays=None, c2w=None, ndc=True,
         all_ret[k] = torch.reshape(all_ret[k], k_sh)
 
     k_extract = ['rgb_map', 'disp_map', 'acc_map']
-    ret_list = [all_ret[k] for k in k_extract]
     ret_dict = {k: all_ret[k] for k in all_ret if k not in k_extract}
-    return ret_list + [ret_dict]
+    # 返回元组而不是列表，类型检查器才能分别推断出前三项是张量、最后一项是字典
+    return all_ret['rgb_map'], all_ret['disp_map'], all_ret['acc_map'], ret_dict
 
 
 def render_path(render_poses: torch.Tensor, H, W, K, chunk, render_kwargs, gt_imgs=None,
@@ -168,7 +170,7 @@ def render_path(render_poses: torch.Tensor, H, W, K, chunk, render_kwargs, gt_im
     psnrs = []
 
     for i, c2w in enumerate(tqdm(render_poses)):
-        rgb, disp, acc, _ = render(H, W, K, chunk=chunk, c2w=c2w[:3, :4], **render_kwargs)
+        rgb, disp, _, _ = render(H, W, K, chunk=chunk, c2w=c2w[:3, :4], **render_kwargs)
         rgbs[i] = rgb.cpu().numpy()
         disps[i] = disp.cpu().numpy()
 
