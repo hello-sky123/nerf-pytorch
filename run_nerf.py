@@ -35,7 +35,7 @@ def batchify(fn, chunk):
         return fn
 
     def ret(inputs):
-        return torch.cat([fn(inputs[i: i + chunk]) for i in range(0, inputs.shape[0], chunk)], 0)
+        return torch.cat([fn(inputs[i: i + chunk]) for i in range(0, inputs.shape[0], chunk)], dim=0)
     return ret
 
 
@@ -72,7 +72,7 @@ def batchify_rays(rays_flat, chunk=1024 * 32, **kwargs):
                 all_ret[k] = []
             all_ret[k].append(ret[k])
 
-    all_ret = {k: torch.cat(all_ret[k], 0) for k in all_ret}
+    all_ret = {k: torch.cat(all_ret[k], dim=0) for k in all_ret}
     return all_ret
 
 
@@ -373,12 +373,9 @@ def render_rays(ray_batch,
       rgb_map: [num_rays, 3]. Estimated RGB color of a ray. Comes from fine model.
       disp_map: [num_rays]. Disparity map. 1 / depth.
       acc_map: [num_rays]. Accumulated opacity along each ray. Comes from fine model.
-      raw: [num_rays, num_samples, 4]. Raw predictions from model.
       rgb0: See rgb_map. Output for coarse model.
       disp0: See disp_map. Output for coarse model.
       acc0: See acc_map. Output for coarse model.
-      z_std: [num_rays]. Standard deviation of distances along ray for each
-        sample.
     """
     N_rays = ray_batch.shape[0]
     rays_o, rays_d = ray_batch[:, 0:3], ray_batch[:, 3:6]  # [N_rays, 3] each
@@ -422,10 +419,9 @@ def render_rays(ray_batch,
         # 没有对应区间，所以去掉 weights 的首尾两项，使 weights 与区间一一对应
         z_samples = sample_pdf(
             z_vals_mid, weights[..., 1:-1], n_importance, det=(perturb == 0.))
-        z_samples = z_samples.detach()
-        ret['z_std'] = torch.std(z_samples, dim=-1, unbiased=False)  # [N_rays]
+        z_samples = z_samples.detach()  # 采样位置不向 coarse 网络回传梯度，coarse 网络只靠 rgb0 的损失训练
 
-        z_vals, _ = torch.sort(torch.cat([z_vals, z_samples], -1), -1)
+        z_vals, _ = torch.sort(torch.cat([z_vals, z_samples], dim=-1), dim=-1)
         pts = rays_o[..., None, :] + rays_d[..., None, :] * \
             z_vals[..., :, None]  # [N_rays, n_samples + n_importance, 3]
 
