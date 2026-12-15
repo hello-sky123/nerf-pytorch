@@ -732,7 +732,7 @@ def train():
     def evaluate_split(split, indices, step):
         """渲染一个划分并打印 PSNR。--eval_views 可按等间距抽取若干视图。"""
         if len(indices) == 0:
-            print(f'[Warning] {split} split is empty, nothing to evaluate')
+            tqdm.write(f'[Warning] {split} split is empty, nothing to evaluate')
             return
         picked = indices
         if 0 < args.eval_views < len(indices):
@@ -740,11 +740,11 @@ def train():
             picked = indices[np.linspace(0, len(indices) - 1, args.eval_views).astype(int)]
         save_dir = os.path.join(base_dir, exp_name, f'{split}_set_{step:06d}')
         os.makedirs(save_dir, exist_ok=True)
-        print(f'{split} poses shape', poses[picked].shape)
+        tqdm.write(f'{split} poses shape {poses[picked].shape}')
         with torch.no_grad():
             render_path(poses[picked], H, W, K, args.chunk, render_kwargs_test,
                         gt_imgs=images[picked], save_dir=save_dir, split=split)
-        print(f'Saved {split} set')
+        tqdm.write(f'Saved {split} set')
 
     # 循环区间是左闭右开，而 i 从 start + 1 开始计数，所以加一才能跑满 n_iters 步
     n_iters = args.n_iters + 1
@@ -825,6 +825,7 @@ def train():
             param_group['lr'] = new_learning_rate
 
         # Rest is logging
+        # 每隔 weights_interval 步保存一次模型参数，续训时从第 i + 1 步开始
         if i % args.weights_interval == 0:
             path = os.path.join(base_dir, exp_name, f'{i:06d}.tar')
             # n_importance 为 0 时没有 fine 网络，存 None；读取时同样只在有 fine 网络时才加载
@@ -837,13 +838,13 @@ def train():
                     None if network_fine is None else network_fine.state_dict(),
                 'optimizer_state_dict': optimizer.state_dict(),
             }, path)
-            print('Saved checkpoints at', path)
+            tqdm.write(f'Saved checkpoints at {path}')
 
         if i % args.video_interval == 0 and i > 0:
             # Turn on testing mode
             with torch.no_grad():
                 rgbs, disps = render_path(render_poses, H, W, K, args.chunk, render_kwargs_test)
-            print('Done, saving', rgbs.shape, disps.shape)
+            tqdm.write(f'Done, saving {rgbs.shape} {disps.shape}')
             movie_base = os.path.join(base_dir, exp_name, f'{exp_name}_spiral_{i:06d}_')
             imageio.mimwrite(movie_base + 'rgb.mp4', to8b(rgbs), fps=30, quality=8)
             # 网络收敛到处处空密度时整段视差都是 0，再除以最大值就是 0/0
