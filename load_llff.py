@@ -8,18 +8,13 @@ from scene_data import SceneData, intrinsics
 # Slightly modified version of LLFF data loading code
 # see https://github.com/Fyusion/LLFF for original
 
-def _minify(base_dir, factors=None, resolutions=None):
+def _minify(base_dir, factors=None):
     # List defaults would be created once at definition time and shared across
     # calls, so a caller mutating one would affect later calls.
     factors = [] if factors is None else factors
-    resolutions = [] if resolutions is None else resolutions
     needtoload = False
     for r in factors:
         imgdir = os.path.join(base_dir, f'images_{r}')
-        if not os.path.exists(imgdir):
-            needtoload = True
-    for r in resolutions:
-        imgdir = os.path.join(base_dir, f'images_{r[1]}x{r[0]}')
         if not os.path.exists(imgdir):
             needtoload = True
     if not needtoload:
@@ -47,13 +42,9 @@ def _minify(base_dir, factors=None, resolutions=None):
     ext = first.split('.')[-1]
 
     # 不经过 shell：路径里有空格或 && 时，拼成的命令会被 shell 拆开（本仓库的路径就是这样）
-    for r in factors + resolutions:
-        if isinstance(r, int):
-            name = f'images_{r}'
-            resizearg = f'{100. / r}%'
-        else:
-            name = f'images_{r[1]}x{r[0]}'
-            resizearg = f'{r[1]}x{r[0]}'
+    for r in factors:
+        name = f'images_{r}'
+        resizearg = f'{100. / r}%'
         imgdir = os.path.join(base_dir, name)
         if os.path.exists(imgdir):
             continue
@@ -79,32 +70,17 @@ def _minify(base_dir, factors=None, resolutions=None):
         print('Done')
 
 
-def _load_data(base_dir, factor=None, width=None, height=None, load_imgs=True):
+def _load_data(base_dir, factor=None):
 
     poses_arr = np.load(os.path.join(base_dir, 'poses_bounds.npy'))
     poses = poses_arr[:, :-2].reshape([-1, 3, 5]).transpose([1, 2, 0])
     bds = poses_arr[:, -2:].transpose([1, 0])
-
-    img0 = [os.path.join(base_dir, 'images', f)
-            for f in sorted(os.listdir(os.path.join(base_dir, 'images')))
-            if f.endswith('JPG') or f.endswith('jpg') or f.endswith('png')][0]
-    sh = imageio.imread(img0).shape
 
     sfx = ''
 
     if factor is not None:
         sfx = f'_{factor}'
         _minify(base_dir, factors=[factor])
-    elif height is not None:
-        factor = sh[0] / float(height)
-        width = int(sh[1] / factor)
-        _minify(base_dir, resolutions=[[height, width]])
-        sfx = f'_{width}x{height}'
-    elif width is not None:
-        factor = sh[1] / float(width)
-        height = int(sh[0] / factor)
-        _minify(base_dir, resolutions=[[height, width]])
-        sfx = f'_{width}x{height}'
     else:
         factor = 1
 
@@ -122,9 +98,6 @@ def _load_data(base_dir, factor=None, width=None, height=None, load_imgs=True):
     sh = imageio.imread(imgfiles[0]).shape
     poses[:2, 4, :] = np.array(sh[:2]).reshape([2, 1])
     poses[2, 4, :] = poses[2, 4, :] * 1. / factor
-
-    if not load_imgs:
-        return poses, bds
 
     def imread(f):
         # NOTE: the legacy `ignoregamma=True` kwarg belonged to imageio's old
@@ -175,7 +148,7 @@ def poses_avg(poses):
     return c2w
 
 
-def render_path_spiral(c2w, up, rads, focal, zdelta, zrate, rots, N):
+def render_path_spiral(c2w, up, rads, focal, zrate, rots, N):
     render_poses = []
     rads = np.array(list(rads) + [1.])
     hwf = c2w[:, 4:5]
@@ -314,15 +287,13 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
 
         # Find a reasonable "focus depth" for this dataset
         # np.float64() casts preserve the pre-NEP-50 (numpy < 2.0) double-precision
-        # promotion, which sets the spiral's focus depth and zdelta below.
+        # promotion, which sets the spiral's focus depth below.
         close_depth, inf_depth = np.float64(bds.min()) * .9, np.float64(bds.max()) * 5.
         dt = .75
         mean_dz = 1. / (((1. - dt) / close_depth + dt / inf_depth))
         focal = mean_dz
 
         # Get radii for spiral path
-        shrink_factor = .8
-        zdelta = close_depth * .2
         tt = poses[:, :3, 3]  # ptstocam(poses[:3,3,:].T, c2w).T
         # numpy < 2.0 returned float64 here even for a float32 input; keep that.
         rads = np.percentile(np.abs(tt), 90, 0).astype(np.float64)
@@ -339,7 +310,7 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
 
         # Generate poses for spiral path
         render_poses = render_path_spiral(
-            c2w_path, up, rads, focal, zdelta, zrate=.5, rots=N_rots, N=N_views)
+            c2w_path, up, rads, focal, zrate=.5, rots=N_rots, N=N_views)
 
     render_poses = np.array(render_poses).astype(np.float32)
 

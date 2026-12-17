@@ -80,7 +80,7 @@ def batchify_rays(rays_flat, chunk=1024 * 32, **kwargs):
 
 def render(H, W, K, chunk=1024 * 32, rays=None, c2w=None, ndc=True,
            near=0., far=1.,
-           use_view_dirs=False, c2w_static_cam=None,
+           use_view_dirs=False,
            **kwargs):
     """Render rays
       两种用法：训练时传 rays，渲染这一步采样的 n_rand 条光线，得到的颜色再和 target_s 算损失；
@@ -98,8 +98,6 @@ def render(H, W, K, chunk=1024 * 32, rays=None, c2w=None, ndc=True,
       near: float or tensor of shape [batch_size, 1]. Nearest distance for a ray.
       far: float or tensor of shape [batch_size, 1]. Farthest distance for a ray.
       use_view_dirs: bool. If True, use viewing direction of a point in space in model.
-      c2w_static_cam: array of shape [3, 4]. If not None, use this transformation matrix for
-       camera while using other c2w argument for viewing directions.
     Returns:
       rgb_map: [batch_size, 3]. Predicted RGB values for rays.
       disp_map: [batch_size]. Disparity map. Inverse of depth.
@@ -118,9 +116,6 @@ def render(H, W, K, chunk=1024 * 32, rays=None, c2w=None, ndc=True,
     # provide ray directions as input
     view_dirs = rays_d
     if use_view_dirs:
-        if c2w_static_cam is not None:
-            # special case to visualize effect of view_dirs
-            rays_o, rays_d = get_rays(H, W, K, c2w_static_cam)
         view_dirs = view_dirs / torch.norm(view_dirs, dim=-1, keepdim=True)
         view_dirs = torch.reshape(view_dirs, [-1, 3])
 
