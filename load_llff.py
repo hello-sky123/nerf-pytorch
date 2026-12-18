@@ -55,18 +55,13 @@ def normalize(x):
     return x / np.linalg.norm(x)
 
 
-def viewmatrix(z, up, pos):
+def view_matrix(z, up, pos):
     vec2 = normalize(z)
     vec1_avg = up
     vec0 = normalize(np.cross(vec1_avg, vec2))
     vec1 = normalize(np.cross(vec2, vec0))
     m = np.stack([vec0, vec1, vec2, pos], axis=1)
     return m
-
-
-def ptstocam(pts, c2w):
-    tt = np.matmul(c2w[:3, :3].T, (pts - c2w[:3, 3])[..., np.newaxis])[..., 0]
-    return tt
 
 
 def poses_avg(poses):
@@ -77,7 +72,7 @@ def poses_avg(poses):
     center = poses[:, :3, 3].mean(axis=0)
     vec2 = poses[:, :3, 2].sum(axis=0)
     up = poses[:, :3, 1].sum(axis=0)
-    c2w = np.concatenate([viewmatrix(vec2, up, center), hwf], axis=1)
+    c2w = np.concatenate([view_matrix(vec2, up, center), hwf], axis=1)
 
     return c2w
 
@@ -92,7 +87,7 @@ def render_path_spiral(c2w, up, rads, focal, zrate, rots, N):
                    np.array([np.cos(theta), -np.sin(theta),
                              -np.sin(theta * zrate), 1.]) * rads)
         z = normalize(c - np.dot(c2w[:3, :4], np.array([0, 0, -focal, 1.])))
-        render_poses.append(np.concatenate([viewmatrix(z, up, c), hwf], axis=1))
+        render_poses.append(np.concatenate([view_matrix(z, up, c), hwf], axis=1))
     return render_poses
 
 
@@ -112,17 +107,16 @@ def recenter_poses(poses):
     return poses
 
 
-#####################
-
-
 def spherify_poses(poses, bds):
 
+    # 把位姿矩阵从 [N, 3, 4] 扩展到 [N, 4, 4]，方便后续矩阵运算
     p34_to_44 = lambda p: np.concatenate(
         [p, np.tile(np.reshape(np.eye(4)[-1, :], [1, 1, 4]), [p.shape[0], 1, 1])], axis=1)
 
-    rays_d = poses[:, :3, 2:3]
-    rays_o = poses[:, :3, 3:4]
+    rays_d = poses[:, :3, 2:3]  # [N, 3, 1]，相机光轴方向
+    rays_o = poses[:, :3, 3:4]  # [N, 3, 1]，相机光心位置
 
+    # 求所有光轴的最小距离点，作为场景中心
     def min_line_dist(rays_o, rays_d):
         # dist(x) = ‖ (I − d dᵀ)(x − o) ‖
         A_i = np.eye(3) - rays_d * np.transpose(rays_d, [0, 2, 1])
@@ -133,26 +127,28 @@ def spherify_poses(poses, bds):
 
     pt_mindist = min_line_dist(rays_o, rays_d)
 
+    # 建立以场景中心为原点的新坐标系
     center = pt_mindist
-    up = (poses[:, :3, 3] - center).mean(axis=0)
-
+    up = (poses[:, :3, 3] - center).mean(axis=0)  # 相机中心相对于场景中心的平均方向
     vec0 = normalize(up)
     vec1 = normalize(np.cross([.1, .2, .3], vec0))
     vec2 = normalize(np.cross(vec0, vec1))
     pos = center
     c2w = np.stack([vec1, vec2, vec0, pos], axis=1)
 
+    # 把所有相机位姿变换到新坐标系（原点在场景中心）
     poses_reset = np.linalg.inv(p34_to_44(c2w[None])) @ p34_to_44(poses[:, :3, :4])
 
+    # 归一化尺度
     rad = np.sqrt(np.mean(np.sum(np.square(poses_reset[:, :3, 3]), axis=-1)))
-
-    sc = 1. / rad
+    sc = 1. / rad  # rad：相机到场景中心的均方根距离
     poses_reset[:, :3, 3] *= sc
     bds *= sc
     rad *= sc
 
+    # 生成 120 个圆形环绕的渲染轨迹，半径为 rad，中心在场景中心
     centroid = np.mean(poses_reset[:, :3, 3], axis=0)
-    zh = centroid[2]
+    zh = centroid[2]  # 相机质心的高度 zh；半径为 rad(≈1) 的球面与该高度水平面的交圆半径 rad_circle
     rad_circle = np.sqrt(rad**2 - zh**2)
     new_poses = []
 
@@ -161,7 +157,7 @@ def spherify_poses(poses, bds):
         cam_origin = np.array([rad_circle * np.cos(th), rad_circle * np.sin(th), zh])
         up = np.array([0, 0, -1.])
 
-        vec2 = normalize(cam_origin)
+        vec2 = normalize(cam_origin)  # 相机 Z 轴，沿球心指向外
         vec0 = normalize(np.cross(vec2, up))
         vec1 = normalize(np.cross(vec2, vec0))
         pos = cam_origin
@@ -215,18 +211,14 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
         # Get average pose
         up = normalize(poses[:, :3, 1].sum(axis=0))
 
-        # Find a reasonable "focus depth" for this dataset
-        # np.float64() casts preserve the pre-NEP-50 (numpy < 2.0) double-precision
-        # promotion, which sets the spiral's focus depth below.
-        close_depth, inf_depth = np.float64(bds.min()) * .9, np.float64(bds.max()) * 5.
+        close_depth, inf_depth = bds.min() * .9, bds.max() * 5.
         dt = .75
         mean_dz = 1. / (((1. - dt) / close_depth + dt / inf_depth))
         focal = mean_dz
 
         # Get radii for spiral path
-        tt = poses[:, :3, 3]  # ptstocam(poses[:3,3,:].T, c2w).T
-        # numpy < 2.0 returned float64 here even for a float32 input; keep that.
-        rads = np.percentile(np.abs(tt), 90, axis=0).astype(np.float64)
+        tt = poses[:, :3, 3]
+        rads = np.percentile(np.abs(tt), 90, axis=0)
         c2w_path = c2w
         N_views = 120
         N_rots = 2
