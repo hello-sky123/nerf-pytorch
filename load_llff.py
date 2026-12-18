@@ -60,7 +60,7 @@ def viewmatrix(z, up, pos):
     vec1_avg = up
     vec0 = normalize(np.cross(vec1_avg, vec2))
     vec1 = normalize(np.cross(vec2, vec0))
-    m = np.stack([vec0, vec1, vec2, pos], 1)
+    m = np.stack([vec0, vec1, vec2, pos], axis=1)
     return m
 
 
@@ -73,10 +73,11 @@ def poses_avg(poses):
 
     hwf = poses[0, :3, -1:]
 
-    center = poses[:, :3, 3].mean(0)
-    vec2 = normalize(poses[:, :3, 2].sum(0))
-    up = poses[:, :3, 1].sum(0)
-    c2w = np.concatenate([viewmatrix(vec2, up, center), hwf], 1)
+    # 切片和求均值以后都会少一个维度，得到沿视角平均的相机中心
+    center = poses[:, :3, 3].mean(axis=0)
+    vec2 = poses[:, :3, 2].sum(axis=0)
+    up = poses[:, :3, 1].sum(axis=0)
+    c2w = np.concatenate([viewmatrix(vec2, up, center), hwf], axis=1)
 
     return c2w
 
@@ -91,19 +92,20 @@ def render_path_spiral(c2w, up, rads, focal, zrate, rots, N):
                    np.array([np.cos(theta), -np.sin(theta),
                              -np.sin(theta * zrate), 1.]) * rads)
         z = normalize(c - np.dot(c2w[:3, :4], np.array([0, 0, -focal, 1.])))
-        render_poses.append(np.concatenate([viewmatrix(z, up, c), hwf], 1))
+        render_poses.append(np.concatenate([viewmatrix(z, up, c), hwf], axis=1))
     return render_poses
 
 
 def recenter_poses(poses):
 
-    poses_ = poses + 0
+    poses_ = poses.copy()
     bottom = np.reshape([0, 0, 0, 1.], [1, 4])
     c2w = poses_avg(poses)
-    c2w = np.concatenate([c2w[:3, :4], bottom], -2)
-    bottom = np.tile(np.reshape(bottom, [1, 1, 4]), [poses.shape[0], 1, 1])
-    poses = np.concatenate([poses[:, :3, :4], bottom], -2)
+    c2w = np.concatenate([c2w[:3, :4], bottom], axis=0)
+    bottom = np.tile(np.reshape(bottom, [1, 1, 4]), [poses.shape[0], 1, 1])  # [N, 1, 4]
+    poses = np.concatenate([poses[:, :3, :4], bottom], axis=1)
 
+    # 把世界坐标系换到平均相机的坐标系里
     poses = np.linalg.inv(c2w) @ poses
     poses_[:, :3, :4] = poses[:, :3, :4]
     poses = poses_
@@ -116,65 +118,63 @@ def recenter_poses(poses):
 def spherify_poses(poses, bds):
 
     p34_to_44 = lambda p: np.concatenate(
-        [p, np.tile(np.reshape(np.eye(4)[-1, :], [1, 1, 4]), [p.shape[0], 1, 1])], 1)
+        [p, np.tile(np.reshape(np.eye(4)[-1, :], [1, 1, 4]), [p.shape[0], 1, 1])], axis=1)
 
     rays_d = poses[:, :3, 2:3]
     rays_o = poses[:, :3, 3:4]
 
     def min_line_dist(rays_o, rays_d):
+        # dist(x) = ‖ (I − d dᵀ)(x − o) ‖
         A_i = np.eye(3) - rays_d * np.transpose(rays_d, [0, 2, 1])
         b_i = -A_i @ rays_o
         pt_mindist = np.squeeze(-np.linalg.inv((np.transpose(A_i,
-                                [0, 2, 1]) @ A_i).mean(0)) @ (b_i).mean(0))
+                                [0, 2, 1]) @ A_i).mean(axis=0)) @ (b_i).mean(axis=0))
         return pt_mindist
 
     pt_mindist = min_line_dist(rays_o, rays_d)
 
     center = pt_mindist
-    up = (poses[:, :3, 3] - center).mean(0)
+    up = (poses[:, :3, 3] - center).mean(axis=0)
 
     vec0 = normalize(up)
     vec1 = normalize(np.cross([.1, .2, .3], vec0))
     vec2 = normalize(np.cross(vec0, vec1))
     pos = center
-    c2w = np.stack([vec1, vec2, vec0, pos], 1)
+    c2w = np.stack([vec1, vec2, vec0, pos], axis=1)
 
     poses_reset = np.linalg.inv(p34_to_44(c2w[None])) @ p34_to_44(poses[:, :3, :4])
 
-    rad = np.sqrt(np.mean(np.sum(np.square(poses_reset[:, :3, 3]), -1)))
+    rad = np.sqrt(np.mean(np.sum(np.square(poses_reset[:, :3, 3]), axis=-1)))
 
     sc = 1. / rad
     poses_reset[:, :3, 3] *= sc
-    # bds is float32 while sc is float64. numpy 2.0 would evaluate this in double
-    # and round; numpy < 2.0 narrowed the scalar first, so narrow it explicitly.
-    # (poses_reset and rad are float64, so they need no such cast.)
-    bds *= np.float32(sc)
+    bds *= sc
     rad *= sc
 
-    centroid = np.mean(poses_reset[:, :3, 3], 0)
+    centroid = np.mean(poses_reset[:, :3, 3], axis=0)
     zh = centroid[2]
-    radcircle = np.sqrt(rad**2 - zh**2)
+    rad_circle = np.sqrt(rad**2 - zh**2)
     new_poses = []
 
     for th in np.linspace(0., 2. * np.pi, 120):
 
-        camorigin = np.array([radcircle * np.cos(th), radcircle * np.sin(th), zh])
+        cam_origin = np.array([rad_circle * np.cos(th), rad_circle * np.sin(th), zh])
         up = np.array([0, 0, -1.])
 
-        vec2 = normalize(camorigin)
+        vec2 = normalize(cam_origin)
         vec0 = normalize(np.cross(vec2, up))
         vec1 = normalize(np.cross(vec2, vec0))
-        pos = camorigin
-        p = np.stack([vec0, vec1, vec2, pos], 1)
+        pos = cam_origin
+        p = np.stack([vec0, vec1, vec2, pos], axis=1)
 
         new_poses.append(p)
 
-    new_poses = np.stack(new_poses, 0)
+    new_poses = np.stack(new_poses, axis=0)
 
     new_poses = np.concatenate([new_poses, np.broadcast_to(
-        poses[0, :3, -1:], new_poses[:, :3, -1:].shape)], -1)
+        poses[0, :3, -1:], new_poses[:, :3, -1:].shape)], axis=-1)
     poses_reset = np.concatenate([poses_reset[:, :3, :4], np.broadcast_to(
-        poses[0, :3, -1:], poses_reset[:, :3, -1:].shape)], -1)
+        poses[0, :3, -1:], poses_reset[:, :3, -1:].shape)], axis=-1)
 
     return poses_reset, new_poses, bds
 
@@ -200,6 +200,8 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
     if recenter:
         poses = recenter_poses(poses)
 
+    # spherify 模式（360° 环绕拍摄的场景，例如 flower）：把相机位姿重排到以场景中心为球心的球面上
+    # 归一化场景尺度，并生成 120 个圆形环绕的渲染轨迹
     if spherify:
         poses, render_poses, bds = spherify_poses(poses, bds)
 
@@ -211,7 +213,7 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
 
         # Get spiral
         # Get average pose
-        up = normalize(poses[:, :3, 1].sum(0))
+        up = normalize(poses[:, :3, 1].sum(axis=0))
 
         # Find a reasonable "focus depth" for this dataset
         # np.float64() casts preserve the pre-NEP-50 (numpy < 2.0) double-precision
@@ -224,7 +226,7 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
         # Get radii for spiral path
         tt = poses[:, :3, 3]  # ptstocam(poses[:3,3,:].T, c2w).T
         # numpy < 2.0 returned float64 here even for a float32 input; keep that.
-        rads = np.percentile(np.abs(tt), 90, 0).astype(np.float64)
+        rads = np.percentile(np.abs(tt), 90, axis=0).astype(np.float64)
         c2w_path = c2w
         N_views = 120
         N_rots = 2
@@ -246,7 +248,7 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
     print('Data:')
     print(poses.shape, images.shape, bds.shape)
 
-    dists = np.sum(np.square(c2w[:3, 3] - poses[:, :3, 3]), -1)
+    dists = np.sum(np.square(c2w[:3, 3] - poses[:, :3, 3]), axis=-1)
     i_test = np.argmin(dists)
     print('HOLDOUT view is', i_test)
 
