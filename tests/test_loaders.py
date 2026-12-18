@@ -9,9 +9,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from load_blender import _area_weights, resize_area  # noqa: E402
 from load_llff import _load_data  # noqa: E402
-from scene_data import read_image  # noqa: E402
+from scene_data import _area_weights, read_image, resize_area  # noqa: E402
 
 
 class TestResizeArea(unittest.TestCase):
@@ -58,25 +57,35 @@ class TestReadImage(unittest.TestCase):
 class TestLLFFErrors(unittest.TestCase):
 
     def make_scene(self, d, n_images, n_poses):
+        # 只创建原图目录 images/，不再依赖 ImageMagick 生成的 images_8/
         os.makedirs(os.path.join(d, 'images'))
-        os.makedirs(os.path.join(d, 'images_8'))
         for i in range(n_images):
-            for sub in ('images', 'images_8'):
-                imageio.imwrite(os.path.join(d, sub, f'{i:03d}.png'), np.zeros((4, 6, 3), np.uint8))
-        np.save(os.path.join(d, 'poses_bounds.npy'), np.zeros((n_poses, 17)))
+            imageio.imwrite(os.path.join(d, 'images', f'{i:03d}.png'),
+                            np.zeros((4, 6, 3), np.uint8))
+        poses = np.zeros((n_poses, 17))
+        poses[:, 14] = 100.  # 焦距
+        np.save(os.path.join(d, 'poses_bounds.npy'), poses)
 
     def test_image_pose_count_mismatch(self):
         with tempfile.TemporaryDirectory() as d:
             self.make_scene(d, n_images=2, n_poses=3)
             with self.assertRaisesRegex(RuntimeError, '2 images but poses_bounds.npy has 3 poses'):
-                _load_data(d, factor=8)
+                _load_data(d, factor=2)
 
     def test_matching_counts_load(self):
         with tempfile.TemporaryDirectory() as d:
             self.make_scene(d, n_images=3, n_poses=3)
-            poses, bds, imgs = _load_data(d, factor=8)
-        self.assertEqual(imgs.shape, (4, 6, 3, 3))
+            poses, bds, imgs = _load_data(d, factor=2)
+        self.assertEqual(imgs.shape, (3, 2, 3, 3))  # [N, H/factor, W/factor, 3]
         self.assertEqual(poses.shape, (3, 5, 3))
+        np.testing.assert_array_equal(poses[:2, 4, 0], [2, 3])
+        self.assertEqual(poses[2, 4, 0], 50.)
+
+    def test_factor_too_large_raises(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.make_scene(d, n_images=2, n_poses=2)
+            with self.assertRaisesRegex(ValueError, 'factor=8 is too large'):
+                _load_data(d, factor=8)
 
 
 if __name__ == '__main__':

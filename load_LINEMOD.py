@@ -3,8 +3,7 @@ import os
 
 import numpy as np
 
-from load_blender import pose_spherical, resize_area
-from scene_data import SceneData, read_image
+from scene_data import SceneData, pose_spherical, read_image, resize_area
 
 
 def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):

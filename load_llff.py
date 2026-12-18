@@ -1,118 +1,51 @@
 import numpy as np
 import os
-import imageio.v2 as imageio
 
-from scene_data import SceneData, intrinsics
+from scene_data import SceneData, intrinsics, read_image, resize_area
 
 
 # Slightly modified version of LLFF data loading code
 # see https://github.com/Fyusion/LLFF for original
 
-def _minify(base_dir, factors=None):
-    # List defaults would be created once at definition time and shared across
-    # calls, so a caller mutating one would affect later calls.
-    factors = [] if factors is None else factors
-    needtoload = False
-    for r in factors:
-        imgdir = os.path.join(base_dir, f'images_{r}')
-        if not os.path.exists(imgdir):
-            needtoload = True
-    if not needtoload:
-        return
-
-    import shutil
-    import subprocess
-
-    # mogrify is ImageMagick, an external non-Python dependency that is often
-    # absent. Check up front and say so, rather than dying further down with a
-    # bare CalledProcessError exit status 127.
-    if shutil.which('mogrify') is None:
-        raise RuntimeError(
-            f'ImageMagick (mogrify) is required to resize the LLFF images in {base_dir!r} '
-            'but was not found. Either install it (e.g. `sudo apt install '
-            'imagemagick`) or pre-create the resized image directory '
-            'yourself.')
-
-    imgdir_orig = os.path.join(base_dir, 'images')
-    # 只用第一张图的扩展名，决定让 mogrify 处理哪些文件
-    first = next((f for f in sorted(os.listdir(imgdir_orig))
-                  if f.endswith(('JPG', 'jpg', 'png', 'jpeg', 'PNG'))), None)
-    if first is None:
-        raise FileNotFoundError(f'no images to minify in {imgdir_orig!r}')
-    ext = first.split('.')[-1]
-
-    # 不经过 shell：路径里有空格或 && 时，拼成的命令会被 shell 拆开（本仓库的路径就是这样）
-    for r in factors:
-        name = f'images_{r}'
-        resizearg = f'{100. / r}%'
-        imgdir = os.path.join(base_dir, name)
-        if os.path.exists(imgdir):
-            continue
-
-        print('Minifying', r, base_dir)
-
-        # 复制 images/ 里的全部文件（不含子目录），再在副本上原地缩放
-        os.makedirs(imgdir)
-        for f in sorted(os.listdir(imgdir_orig)):
-            if os.path.isfile(os.path.join(imgdir_orig, f)):
-                shutil.copy2(os.path.join(imgdir_orig, f), imgdir)
-
-        # -format png 另存为 PNG；源文件不是 PNG 时会留下原图，随后删掉
-        srcs = sorted(f for f in os.listdir(imgdir) if f.endswith(f'.{ext}'))
-        args = ['mogrify', '-resize', resizearg, '-format', 'png', *srcs]
-        print(' '.join(args[:5]), f'<{len(srcs)} *.{ext} files>')
-        subprocess.run(args, cwd=imgdir, check=True)
-
-        if ext != 'png':
-            for f in srcs:
-                os.remove(os.path.join(imgdir, f))
-            print('Removed duplicates')
-        print('Done')
-
-
 def _load_data(base_dir, factor=None):
 
-    poses_arr = np.load(os.path.join(base_dir, 'poses_bounds.npy'))
-    poses = poses_arr[:, :-2].reshape([-1, 3, 5]).transpose([1, 2, 0])
+    # 形状为 [N, 17]，前 12 个元素是位姿矩阵，后续 5 个元素是图像的 H、W、焦距和深度范围
+    poses_arr = np.load(os.path.join(base_dir, 'poses_bounds.npy')).astype(np.float32)
+    poses = poses_arr[:, :-2].reshape([-1, 3, 5]).transpose([1, 2, 0])  # 将视角维挪到最后
     bds = poses_arr[:, -2:].transpose([1, 0])
 
-    sfx = ''
-
-    if factor is not None:
-        sfx = f'_{factor}'
-        _minify(base_dir, factors=[factor])
-    else:
+    if factor is None:
         factor = 1
 
     # 出错时直接抛异常：原来 print 后返回 None，调用方解包时只报 cannot unpack NoneType，看不出原因
-    imgdir = os.path.join(base_dir, 'images' + sfx)
-    if not os.path.exists(imgdir):
-        raise FileNotFoundError(f'LLFF image directory {imgdir!r} does not exist')
+    image_dir = os.path.join(base_dir, 'images')
+    if not os.path.exists(image_dir):
+        raise FileNotFoundError(f'LLFF image directory {image_dir!r} does not exist')
 
-    imgfiles = [os.path.join(imgdir, f) for f in sorted(os.listdir(imgdir))
+    image_files = [os.path.join(image_dir, f) for f in sorted(os.listdir(image_dir))
                 if f.endswith('JPG') or f.endswith('jpg') or f.endswith('png')]
-    if poses.shape[-1] != len(imgfiles):
-        raise RuntimeError(f'{imgdir!r} has {len(imgfiles)} images but poses_bounds.npy has '
+    if poses.shape[-1] != len(image_files):
+        raise RuntimeError(f'{image_dir!r} has {len(image_files)} images but poses_bounds.npy has '
                            f'{poses.shape[-1]} poses')
 
-    sh = imageio.imread(imgfiles[0]).shape
-    poses[:2, 4, :] = np.array(sh[:2]).reshape([2, 1])
+    # 读第一张图得到分辨率，与 blender 一样在内存里按 factor 缩小，不依赖预先生成的 images_{factor}
+    first_img = read_image(image_files[0])[..., :3]
+    H, W = first_img.shape[:2]
+    if factor != 1:
+        H //= factor
+        W //= factor
+    if H == 0 or W == 0:
+        raise ValueError(f'factor={factor} is too large for images of size {first_img.shape[:2]}')
+    poses[:2, 4, :] = np.array([H, W]).reshape([2, 1])
     poses[2, 4, :] = poses[2, 4, :] * 1. / factor
 
-    def imread(f):
-        # NOTE: the legacy `ignoregamma=True` kwarg belonged to imageio's old
-        # FreeImage PNG plugin. Modern imageio routes PNGs to Pillow, which
-        # rejects it (TypeError). Pillow does not apply gamma correction here,
-        # so plain imread already matches the intended behaviour.
-        return imageio.imread(f)
-
-    # 按最终形状一次分配，逐张写入，避免同时持有 N 张图的列表和堆叠后的副本。
-    # 直接存成 float32（调用方随后也会转成 float32），逐个元素的舍入结果与先堆叠再 astype 相同
-    # 内存按 [N, H, W, 3] 排布，再以 [H, W, 3, N] 的视图返回，调用方 moveaxis 回来时不必复制
-    imgs = np.moveaxis(np.empty((len(imgfiles), *sh[:2], 3), dtype=np.float32), 0, -1)
-    for i, f in enumerate(imgfiles):
-        # 直接按 float32 除进目标位置；写成 imread(f) / 255. 会先生成一份 float64 的整张图
-        np.divide(imread(f)[..., :3], 255., out=imgs[..., i], dtype=np.float32)
+    # 按最终形状一次分配，逐张缩放后写入，避免同时持有多张全分辨率图像
+    imgs = np.empty((len(image_files), H, W, 3), dtype=np.float32)
+    for i, f in enumerate(image_files):
+        img = first_img if i == 0 else read_image(f)[..., :3]
+        if factor != 1:
+            img = resize_area(img, W, H)
+        imgs[i] = img
 
     print('Loaded image data', imgs.shape, poses[:, -1, 0])
     return poses, bds, imgs
@@ -254,18 +187,13 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
     print('Loaded', base_dir, bds.min(), bds.max())
 
     # Correct rotation matrix ordering and move variable dim to axis 0
-    poses = np.concatenate([poses[:, 1:2, :], -poses[:, 0:1, :], poses[:, 2:, :]], 1)
-    poses = np.moveaxis(poses, -1, 0).astype(np.float32)
-    imgs = np.moveaxis(imgs, -1, 0).astype(np.float32, copy=False)  # 已是连续的 float32，不复制
+    # LLFF 存的位姿是 [down, right, back] 约定
+    poses = np.concatenate([poses[:, 1:2, :], -poses[:, 0:1, :], poses[:, 2:, :]], axis=1)
+    poses = np.moveaxis(poses, -1, 0)
     images = imgs
-    bds = np.moveaxis(bds, -1, 0).astype(np.float32)
+    bds = np.moveaxis(bds, -1, 0)
 
-    # Rescale if bd_factor is provided
-    # Both casts reproduce numpy < 2.0 exactly: the inner float64 because NEP 50
-    # no longer promotes float32-scalar * python-float to double, the outer float32
-    # because numpy 2.0 evaluates the in-place scaling below in double and rounds,
-    # where numpy 1.x narrowed the scalar first.
-    sc = 1. if bd_factor is None else np.float32(1. / (np.float64(bds.min()) * bd_factor))
+    sc = 1. if bd_factor is None else np.float32(1. / (bds.min() * bd_factor))
     poses[:, :3, 3] *= sc
     bds *= sc
 

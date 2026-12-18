@@ -8,9 +8,8 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from load_blender import pose_spherical  # noqa: E402
 from run_nerf_helpers import get_rays, get_rays_at, get_rays_np, ndc_rays  # noqa: E402
-from scene_data import intrinsics  # noqa: E402
+from scene_data import intrinsics, pose_spherical  # noqa: E402
 
 
 def random_c2w(seed):
