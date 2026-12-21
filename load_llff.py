@@ -47,7 +47,7 @@ def _load_data(base_dir, factor=None):
             img = resize_area(img, W, H)
         imgs[i] = img
 
-    print('Loaded image data', imgs.shape, poses[:, -1, 0])
+    print(f'Loaded {len(image_files)} images: {H}x{W} (H x W), focal {poses[2, 4, 0]:.2f}')
     return poses, bds, imgs
 
 
@@ -180,7 +180,8 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
 
     # factor=8 downsamples original imgs by 8x
     poses, bds, imgs = _load_data(base_dir, factor=factor)
-    print('Loaded', base_dir, bds.min(), bds.max())
+    print(f'LLFF scene {base_dir!r}: {imgs.shape[0]} views, '
+          f'depth bounds [{bds.min():.4f}, {bds.max():.4f}]')
 
     # Correct rotation matrix ordering and move variable dim to axis 0
     # LLFF 存的位姿是 [down, right, back] 约定
@@ -202,9 +203,8 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
         poses, render_poses, bds = spherify_poses(poses, bds)
 
     else:
-
         c2w = poses_avg(poses)
-        print('recentered', c2w.shape)
+        print('Average camera pose (3x4, recentered frame):')
         print(c2w[:3, :4])
 
         # Get spiral
@@ -237,12 +237,11 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
     render_poses = np.array(render_poses).astype(np.float32)
 
     c2w = poses_avg(poses)
-    print('Data:')
-    print(poses.shape, images.shape, bds.shape)
+    print(f'Data: poses {poses.shape}, images {images.shape}, depth bounds {bds.shape}')
 
     dists = np.sum(np.square(c2w[:3, 3] - poses[:, :3, 3]), axis=-1)
     i_test = np.argmin(dists)
-    print('HOLDOUT view is', i_test)
+    print(f'View nearest to the average camera: {i_test}')
 
     images = images.astype(np.float32, copy=False)
     poses = poses.astype(np.float32)
@@ -255,7 +254,7 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
     # 每隔 llff_hold 张留出一张，llff_hold <= 0 时只留上面那一张
     i_hold = np.arange(len(images))[::llff_hold] if llff_hold > 0 else np.array([i_test])
     if llff_hold > 0:
-        print('Auto LLFF holdout,', llff_hold)
+        print(f'Auto LLFF holdout: every {llff_hold} views -> {i_hold.tolist()}')
     i_train = np.array([i for i in np.arange(len(images)) if i not in i_hold])
 
     # 留出的视图交错分给验证集和测试集，两边互不重叠：训练中反复看验证集，测试集留到最后。
@@ -264,9 +263,9 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
     i_val, i_test = (i_hold[::2], i_hold[1::2]) if len(i_hold) > 1 else (i_hold, i_hold)
 
     # 用 NDC 时光线被压缩到 [0, 1]，近远平面是固定的；不用 NDC 才按场景的深度范围取
-    print('DEFINING BOUNDS')
     near, far = (float(bds.min() * 0.9), float(bds.max())) if no_ndc else (0., 1.)
-    print('NEAR FAR', near, far)
+    print(f'Depth bounds: near {near:.4f}, far {far:.4f}'
+          + (' (no NDC)' if no_ndc else ' (NDC)'))
 
     return SceneData(images, poses, render_poses, H, W, intrinsics(float(focal), W, H),
                      i_train, i_val, i_test, near=near, far=far)
