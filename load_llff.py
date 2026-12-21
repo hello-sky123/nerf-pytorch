@@ -79,7 +79,7 @@ def poses_avg(poses):
 
 def render_path_spiral(c2w, up, rads, focal, zrate, rots, N):
     render_poses = []
-    rads = np.array(list(rads) + [1.])
+    rads = np.array(list(rads) + [1.])  # 转为齐次坐标
     hwf = c2w[:, 4:5]
 
     for theta in np.linspace(0., 2. * np.pi * rots, N + 1)[:-1]:
@@ -203,6 +203,7 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
         poses, render_poses, bds = spherify_poses(poses, bds)
 
     else:
+        # recenter 后，平均相机位姿变成了单位阵
         c2w = poses_avg(poses)
         print('Average camera pose (3x4, recentered frame):')
         print(c2w[:3, :4])
@@ -211,24 +212,28 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
         # Get average pose
         up = normalize(poses[:, :3, 1].sum(axis=0))
 
+        # 从所有视角的 near/far 深度界（bds 里的 min/max）得到场景整体的“最近最远深度”估计
         close_depth, inf_depth = bds.min() * .9, bds.max() * 5.
-        dt = .75
-        mean_dz = 1. / (((1. - dt) / close_depth + dt / inf_depth))
+        dt = .75  # 融合比例，偏向“无穷远”一侧
+        # 在逆深度上加权平均
+        mean_dz = 1. / ((1. - dt) / close_depth + dt / inf_depth)
         focal = mean_dz
 
         # Get radii for spiral path
-        tt = poses[:, :3, 3]
+        tt = poses[:, :3, 3]  # 每个相机的世界坐标位置
+        # 对每个坐标轴分别沿视角维求 90% 分位数，得到场景的“半径”估计
         rads = np.percentile(np.abs(tt), 90, axis=0)
         c2w_path = c2w
-        N_views = 120
-        N_rots = 2
+        N_views = 120  # 轨迹上采样的相机位姿数
+        N_rots = 2     # 轨迹上旋转的圈数
+
+        # 把螺旋轨迹压扁成一个平面内的椭圆，并减少采样量
         if path_zflat:
-            #             zloc = np.percentile(tt, 10, 0)[2]
             zloc = -close_depth * .1
             c2w_path[:3, 3] = c2w_path[:3, 3] + zloc * c2w_path[:3, 2]
             rads[2] = 0.
             N_rots = 1
-            N_views //= 2  # keep this an int: np.linspace() rejects a float count
+            N_views //= 2
 
         # Generate poses for spiral path
         render_poses = render_path_spiral(
