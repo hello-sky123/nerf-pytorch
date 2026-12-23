@@ -312,7 +312,7 @@ def raw2outputs(raw, z_vals, rays_d, raw_noise_std=0., white_bkgd=False):
 
     dists = dists * torch.norm(rays_d[..., None, :], dim=-1)
 
-    # 把网络输出的无界实数映射到 [0, 1]，作为颜色值
+    # 把网络输出的无界实数映射到 (0, 1)，作为颜色值
     rgb = torch.sigmoid(raw[..., :3])  # [N_rays, n_samples, 3]
     noise = 0.
     if raw_noise_std > 0.:
@@ -386,7 +386,7 @@ def render_rays(ray_batch,
     bounds = torch.reshape(ray_batch[..., 6:8], [-1, 1, 2])
     near, far = bounds[..., 0], bounds[..., 1]  # [N_rays, 1] each
 
-    # 在 [n, f] 均匀划分深度
+    # 把 [0, 1] 均匀分成 n_samples 份；lin_disp=False 时深度线性插值，True 时逆深度（视差）线性插值
     t_vals = torch.linspace(0., 1., steps=n_samples, device=ray_batch.device)
     if not lin_disp:
         z_vals = near * (1. - t_vals) + far * t_vals

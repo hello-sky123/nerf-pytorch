@@ -9,7 +9,8 @@ from scene_data import SceneData, intrinsics, read_image, resize_area
 
 def _load_data(base_dir, factor=None):
 
-    # 形状为 [N, 17]，前 12 个元素是位姿矩阵，后续 5 个元素是图像的 H、W、焦距和深度范围
+    # 形状为 [N, 17]：前 15 个元素是 3x5 的位姿矩阵（3x3 旋转、3 平移，最后一列是 H、W、焦距），
+    # 最后 2 个元素是每张图的 near/far 深度界
     poses_arr = np.load(os.path.join(base_dir, 'poses_bounds.npy')).astype(np.float32)
     poses = poses_arr[:, :-2].reshape([-1, 3, 5]).transpose([1, 2, 0])  # 将视角维挪到最后
     bds = poses_arr[:, -2:].transpose([1, 0])
@@ -113,10 +114,10 @@ def spherify_poses(poses, bds):
     p34_to_44 = lambda p: np.concatenate(
         [p, np.tile(np.reshape(np.eye(4)[-1, :], [1, 1, 4]), [p.shape[0], 1, 1])], axis=1)
 
-    rays_d = poses[:, :3, 2:3]  # [N, 3, 1]，相机光轴方向
+    rays_d = poses[:, :3, 2:3]  # [N, 3, 1]，相机 +z 轴方向（相机朝 -z 看，与光轴所在直线平行）
     rays_o = poses[:, :3, 3:4]  # [N, 3, 1]，相机光心位置
 
-    # 求所有光轴的最小距离点，作为场景中心
+    # 求到所有光轴距离平方和最小的点，作为场景中心
     def min_line_dist(rays_o, rays_d):
         # dist(x) = ‖ (I − d dᵀ)(x − o) ‖
         A_i = np.eye(3) - rays_d * np.transpose(rays_d, [0, 2, 1])
@@ -146,7 +147,8 @@ def spherify_poses(poses, bds):
     bds *= sc
     rad *= sc
 
-    # 生成 120 个圆形环绕的渲染轨迹，半径为 rad，中心在场景中心
+    # 在半径为 rad（归一化后为 1）、以场景中心为球心的球面上，取高度 zh 的水平圆（半径 rad_circle）
+    # 环绕一圈，生成 120 个渲染位姿
     centroid = np.mean(poses_reset[:, :3, 3], axis=0)
     zh = centroid[2]  # 相机质心的高度 zh；半径为 rad(≈1) 的球面与该高度水平面的交圆半径 rad_circle
     rad_circle = np.sqrt(rad**2 - zh**2)
@@ -197,8 +199,8 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
     if recenter:
         poses = recenter_poses(poses)
 
-    # spherify 模式（360° 环绕拍摄的场景，例如 flower）：把相机位姿重排到以场景中心为球心的球面上
-    # 归一化场景尺度，并生成 120 个圆形环绕的渲染轨迹
+    # spherify 模式（360° 环绕拍摄的场景，例如 flower）：把相机位姿变换到以场景中心为原点的新坐标系，
+    # 归一化尺度（相机到场景中心的均方根距离为 1），并生成 120 个圆形环绕的渲染轨迹
     if spherify:
         poses, render_poses, bds = spherify_poses(poses, bds)
 
@@ -251,7 +253,7 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
     images = images.astype(np.float32, copy=False)
     poses = poses.astype(np.float32)
 
-    # llff 把 H、W、焦距放在位姿矩阵的最后一列里，摊开后位姿只留 [N, 3, 4]
+    # llff 把 H、W、焦距放在位姿矩阵的最后一列里，取出后位姿只保留 [N, 3, 4]
     H, W, focal = poses[0, :3, -1]
     H, W = int(H), int(W)
     poses = poses[:, :3, :4]
@@ -267,7 +269,8 @@ def load_llff_data(base_dir, factor=8, recenter=True, bd_factor=.75, spherify=Fa
     # 只留出一张时没法再分，两者只能共用它
     i_val, i_test = (i_hold[::2], i_hold[1::2]) if len(i_hold) > 1 else (i_hold, i_hold)
 
-    # 用 NDC 时光线被压缩到 [0, 1]，近远平面是固定的；不用 NDC 才按场景的深度范围取
+    # 用 NDC 时 near/far 固定为 (0, 1)，表示沿 NDC 光线从近平面到无穷远的参数范围；
+    # 不用 NDC 才按场景的深度范围取
     near, far = (float(bds.min() * 0.9), float(bds.max())) if no_ndc else (0., 1.)
     print(f'Depth bounds: near {near:.4f}, far {far:.4f}'
           + (' (no NDC)' if no_ndc else ' (NDC)'))

@@ -43,7 +43,7 @@ def _area_weights(src, dst):
     edges = np.arange(dst + 1) * (src / dst)  # 输出像素的边界在输入坐标系里的位置
     idx = np.arange(src)  # 输入像素的左边界，右边界是 idx + 1
     # 重叠长度 = 两个右边界的较小者 - 两个左边界的较大者。edges[1:, None] 是 [dst, 1] 的列，
-    # 与 [src] 广播成 [dst, src]。原地相减、裁剪，不另建中间数组
+    # 与 [src] 广播成 [dst, src]。减法和裁剪都原地写回 w，不另外分配结果数组
     w = np.minimum(edges[1:, None], idx + 1)
     w -= np.maximum(edges[:-1, None], idx)
     # 不相交时上式 < 0，恰好相邻时等于 0，都裁成 0
@@ -58,7 +58,7 @@ def _area_weights(src, dst):
 def resize_area(img, W, H):
     """把 [H_in, W_in, C] 的图像按面积平均缩小到 (H, W)，等价于
     cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)（逐元素差 float32 的最后一位），
-    这样就不必为这一处缩放引入 OpenCV。只用于缩小，放大的权重不对"""
+    这样就不必为这一处缩放引入 OpenCV。只用于缩小，放大只会退化成最近邻复制"""
     h, w = img.shape[:2]
     if h % H == 0 and w % W == 0:
         # 整数倍缩小（数据集都是这种情况，例如 half_res 的 800 -> 400）：

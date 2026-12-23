@@ -13,7 +13,8 @@ def load_LINEMOD_data(base_dir, half_res=False, test_skip=1):
         with open(os.path.join(base_dir, f'transforms_{s}.json'), 'r') as fp:
             metas[s] = json.load(fp)
 
-    # 先确定每个子集读哪些帧，算出总帧数，以便一次性分配最终大小的图像数组
+    # 先确定每个子集读哪些帧（按步长 skip 取帧：train 固定全部读取，val/test 用 test_skip），
+    # 统计累计帧数，为三个子集生成索引区间
     split_frames = []
     for s in splits:
         skip = 1 if s == 'train' or test_skip == 0 else test_skip

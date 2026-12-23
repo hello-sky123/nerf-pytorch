@@ -263,9 +263,9 @@ def sample_pdf(bins, weights, n_samples, det=False):
     u = u.contiguous()  # searchsorted 遇到不连续的 u 会警告并在内部复制
     # torch.searchsorted 返回每个 u 在 cdf 中的插入位置 i，保证 cdf[i-1] <= u < cdf[i]；
     indices = torch.searchsorted(cdf, u, right=True)
-    # CDF 左边对应的索引
+    # u 所在区间左端点的索引（cdf[below] <= u）
     below = (indices - 1).clamp(min=0)
-    # CDF 右边对应的索引
+    # u 所在区间右端点的索引（越界时钳到最后一个）
     above = indices.clamp(max=cdf.shape[-1] - 1)
 
     # 取出每个采样点所在区间两端的 cdf 值和深度值，形状都是 (batch, n_samples)
