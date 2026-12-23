@@ -305,13 +305,14 @@ def raw2outputs(raw, z_vals, rays_d, raw_noise_std=0., white_bkgd=False):
         acc_map: [num_rays]. Sum of weights along each ray.
         weights: [num_rays, num_samples]. Weights assigned to each sampled color.
     """
-    # 采样点间距
+    # 采样点间距，delta_i = z_{i+1} - z_i，最后一个采样点没有下一个采样点，所以给它一个很大的间距
     dists = z_vals[..., 1:] - z_vals[..., :-1]
     dists = torch.cat([dists, torch.tensor([1e10], dtype=dists.dtype, device=dists.device).expand(
         dists[..., :1].shape)], dim=-1)  # [N_rays, n_samples]
 
     dists = dists * torch.norm(rays_d[..., None, :], dim=-1)
 
+    # 把网络输出的无界实数映射到 [0, 1]，作为颜色值
     rgb = torch.sigmoid(raw[..., :3])  # [N_rays, n_samples, 3]
     noise = 0.
     if raw_noise_std > 0.:
@@ -398,9 +399,10 @@ def render_rays(ray_batch,
     if perturb > 0.:
         # get intervals between samples
         mids = 0.5 * (z_vals[..., 1:] + z_vals[..., :-1])
+        # z_vals[..., -1:] 切片，会保留维度，得到每条射线的最大深度
         upper = torch.cat([mids, z_vals[..., -1:]], dim=-1)
         lower = torch.cat([z_vals[..., :1], mids], dim=-1)
-        # stratified samples in those intervals
+        # stratified samples in those intervals，[0, 1) 之间的均匀分布
         t_rand = torch.rand_like(z_vals)
         z_vals = lower + (upper - lower) * t_rand
 

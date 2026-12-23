@@ -239,6 +239,9 @@ def ndc_rays(H, W, focal, near, rays_o, rays_d):
 
 
 # Hierarchical sampling (section 5.2)
+# 每条光线生成 n_samples 个 u：det=False（训练）时是 [0, 1) 上的独立随机数，
+# det=True（测试）时是 [0, 1] 上等间隔的固定值。用 u 查询它落在哪个累积权重区间里，
+# 权重大的区间会落入更多的 u，从而在该区间多采样
 def sample_pdf(bins, weights, n_samples, det=False):
     # Get pdf
     weights = weights + 1e-5  # 权重全为 0 时退化为均匀分布，避免 0/0
@@ -259,9 +262,10 @@ def sample_pdf(bins, weights, n_samples, det=False):
     # Invert CDF
     u = u.contiguous()  # searchsorted 遇到不连续的 u 会警告并在内部复制
     # torch.searchsorted 返回每个 u 在 cdf 中的插入位置 i，保证 cdf[i-1] <= u < cdf[i]；
-    # u >= cdf[-1] 时返回 len(cdf)，由下面的 above 钳位
     indices = torch.searchsorted(cdf, u, right=True)
+    # CDF 左边对应的索引
     below = (indices - 1).clamp(min=0)
+    # CDF 右边对应的索引
     above = indices.clamp(max=cdf.shape[-1] - 1)
 
     # 取出每个采样点所在区间两端的 cdf 值和深度值，形状都是 (batch, n_samples)

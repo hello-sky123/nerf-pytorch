@@ -21,6 +21,7 @@ def load_blender_data(base_dir, half_res=False, test_skip=1):
     counts = np.cumsum([0] + [len(f) for f in split_frames])  # 累计帧数
     # 将边界变成索引区间，为三个子集分别生成索引列表
     i_split = [np.arange(counts[i], counts[i + 1]) for i in range(len(splits))]
+    # 将三个子集的帧列表拼接成一个总帧列表，方便后续统一处理（相当于一个两层循环）
     frames = [frame for f in split_frames for frame in f]
 
     def frame_path(frame):
